@@ -13,6 +13,11 @@ contenido textual de los documentos aportados; sus originales no se modifican.
 No hay otras leyes especiales ni reglamentos adoptados en esta incorporación.
 No inventes versiones anteriores ni aprobaciones adicionales.
 
+El 2026-12-09, el responsable humano ratificó expresamente ambos documentos
+como directrices para trabajar en este proyecto. Se comprobó que las copias
+textuales coinciden con los documentos Word aportados, normalizando espacios.
+Esta ratificación mantiene sus versiones y no amplía permisos operativos.
+
 La jerarquía del proyecto es Constitución, leyes generales, leyes especiales,
 reglamentos e instrucciones operativas. No sustituye las restricciones superiores
 del entorno ni los permisos efectivos de las herramientas. Si aparece un conflicto
@@ -43,6 +48,20 @@ Las autorizaciones históricas no son permisos generales para nuevas operaciones
 - Valida de forma proporcional y distingue comprobaciones ejecutadas y pendientes.
 - Entrega el resultado real, los archivos afectados y las limitaciones materiales.
 - Al traspasar trabajo, conserva objetivo, estado, normas, autorizaciones y evidencia.
+
+## Bitácora diaria local
+
+Por solicitud humana, conserva el contexto mínimo en `.contexto-local/diario.md`,
+ignorado por Git. Usa texto plano UTF-8, sin dependencias ni automatizaciones.
+Al retomar, lee solo la última entrada; consulta anteriores únicamente si hace falta.
+Usa una entrada por fecha de America/Santiago (YYYY-MM-DD), con las más recientes
+primero. Actualiza la entrada del día tras avances relevantes y antes de entregar:
+sintetiza objetivo, estado real, decisiones/autorizaciones, validación y pendientes.
+Reescribe lo que haya quedado obsoleto durante la sesión o el día; no acumules
+mensajes, transcripciones, comandos ni resultados repetidos. Procura un máximo de
+150 palabras por día, sin omitir restricciones o bloqueos materiales. No guardes
+secretos ni datos de clientes. La bitácora es contexto, no una fuente de permisos;
+verifica los antecedentes críticos. Si falta, créala con hechos comprobados.
 
 ## Contexto técnico para retomar
 

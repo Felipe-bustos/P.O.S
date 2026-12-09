@@ -46,6 +46,49 @@ pub fn select(connection: &Connection, id: i64) -> Result<Product, AppError> {
     product_repository::find_active(connection, id)
 }
 
+pub fn lookup_barcode(
+    connection: &Connection,
+    barcode: &str,
+) -> Result<Option<product_repository::BarcodeMatch>, AppError> {
+    let barcode = barcode.trim();
+    if barcode.is_empty() {
+        return Err(AppError::Validation(
+            "Introduce un código de barras para buscar.".into(),
+        ));
+    }
+    if barcode.chars().any(char::is_control) {
+        return Err(AppError::Validation(
+            "El código de barras no puede contener caracteres de control.".into(),
+        ));
+    }
+    product_repository::find_barcode(connection, barcode)
+}
+
+pub fn edit(
+    connection: &mut Connection,
+    mut edit: product_repository::ProductEdit,
+) -> Result<Product, AppError> {
+    edit.name = edit.name.trim().to_owned();
+    edit.barcode = edit.barcode.trim().to_owned();
+    if edit.id <= 0 || edit.detail_id.is_some_and(|id| id <= 0) {
+        return Err(AppError::Validation(
+            "Selecciona un producto y una presentación válidos.".into(),
+        ));
+    }
+    if edit.name.is_empty() {
+        return Err(AppError::Validation(
+            "Escribe el nombre del producto.".into(),
+        ));
+    }
+    if edit.barcode.chars().any(char::is_control) {
+        return Err(AppError::Validation(
+            "El código de barras no puede contener saltos de línea ni caracteres de control."
+                .into(),
+        ));
+    }
+    product_repository::update_details(connection, &edit)
+}
+
 // Autor: Felipe Bustos | Fecha: 2026-11-01
 // Devuelve el producto actualizado para conservar una selección coherente en pantalla.
 pub fn update_category(

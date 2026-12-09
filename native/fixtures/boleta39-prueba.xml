@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Perfil experimental inspirado en SII. No es un DTE válido ni firmado. -->
+<DTE version="1.0" xmlns="http://www.sii.cl/SiiDte" xmlns:demo="urn:almacen-local:pruebas">
+  <demo:Prueba>DOCUMENTO DE PRUEBA SIN VALIDEZ TRIBUTARIA</demo:Prueba>
+  <demo:NombreComercial>Almacén de Prueba</demo:NombreComercial>
+  <demo:Timbre>ESPACIO RESERVADO PDF417 - SIN TIMBRE SII</demo:Timbre>
+  <Documento ID="PRUEBA39_1">
+    <Encabezado>
+      <IdDoc>
+        <TipoDTE>39</TipoDTE>
+        <Folio>1</Folio>
+        <FchEmis>2026-12-08</FchEmis>
+        <IndServicio>3</IndServicio>
+      </IdDoc>
+      <Emisor>
+        <RUTEmisor>0-0</RUTEmisor>
+        <RznSocEmisor>Comercial de Demostración SpA</RznSocEmisor>
+        <GiroEmisor>Venta de productos - solo prueba</GiroEmisor>
+        <DirOrigen>Calle Ficticia 123</DirOrigen>
+        <CmnaOrigen>Ciudad de Prueba</CmnaOrigen>
+      </Emisor>
+      <Receptor><RUTRecep>66666666-6</RUTRecep></Receptor>
+      <Totales>
+        <MntNeto>5361</MntNeto>
+        <IVA>1019</IVA>
+        <MntTotal>6380</MntTotal>
+      </Totales>
+    </Encabezado>
+    <Detalle>
+      <NroLinDet>1</NroLinDet>
+      <NmbItem>Leche entera 1L</NmbItem>
+      <QtyItem>2</QtyItem>
+      <PrcItem>1300</PrcItem>
+      <MontoItem>2600</MontoItem>
+    </Detalle>
+    <Detalle>
+      <NroLinDet>2</NroLinDet>
+      <NmbItem>Pan de molde</NmbItem>
+      <QtyItem>1</QtyItem>
+      <PrcItem>2290</PrcItem>
+      <MontoItem>2290</MontoItem>
+    </Detalle>
+    <Detalle>
+      <NroLinDet>3</NroLinDet>
+      <NmbItem>Arroz 1kg</NmbItem>
+      <QtyItem>1</QtyItem>
+      <PrcItem>1490</PrcItem>
+      <MontoItem>1490</MontoItem>
+    </Detalle>
+  </Documento>
+</DTE>

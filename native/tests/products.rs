@@ -25,6 +25,183 @@ fn fixture() -> Connection {
     connection
 }
 
+// Solo SQLite en memoria: reproduce la estructura verificada sin tocar la base real.
+fn detail_fixture() -> Connection {
+    let db = fixture();
+    db.execute_batch(
+        "CREATE TABLE ProductoDetalle (
+            ID INTEGER PRIMARY KEY AUTOINCREMENT,
+            Producto_ID INTEGER NOT NULL REFERENCES Producto(ID),
+            CodigoBarras TEXT UNIQUE,
+            Presentacion TEXT,
+            PrecioVenta INTEGER NOT NULL DEFAULT 0 CHECK(PrecioVenta >= 0),
+            Activo INTEGER NOT NULL DEFAULT 1 CHECK(Activo IN (0, 1))
+        );
+        CREATE TABLE Inventario (
+            ID INTEGER PRIMARY KEY,
+            ProductoDetalle_ID INTEGER NOT NULL UNIQUE REFERENCES ProductoDetalle(ID),
+            StockTienda INTEGER NOT NULL DEFAULT 0,
+            StockBodega INTEGER NOT NULL DEFAULT 0,
+            StockMinimo INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO Producto (ID, Nombre) VALUES (1, 'Original'), (2, 'Otro');
+        INSERT INTO ProductoDetalle (ID, Producto_ID, CodigoBarras, Presentacion, PrecioVenta, Activo)
+        VALUES (1, 1, '00123', 'Unidad', 1200, 1), (2, 1, '00456', 'Caja', 6000, 1),
+               (3, 2, '00999', 'Unidad', 500, 0);
+        INSERT INTO Inventario (ProductoDetalle_ID, StockTienda, StockBodega, StockMinimo)
+        VALUES (1, 7, 15, 3);",
+    ).unwrap();
+    db
+}
+
+fn edit_input(
+    name: &str,
+    detail_id: Option<i64>,
+    barcode: &str,
+) -> product_repository::ProductEdit {
+    product_repository::ProductEdit {
+        id: 1,
+        name: name.into(),
+        detail_id,
+        barcode: barcode.into(),
+    }
+}
+
+#[test]
+fn barcode_lookup_is_exact_preserves_zeroes_and_returns_matching_presentation() {
+    let db = detail_fixture();
+    let found = product_service::lookup_barcode(&db, " 00123 \r\n")
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.product.id, 1);
+    assert_eq!(found.product.name, "Original");
+    assert_eq!(found.detail.id, 1);
+    assert_eq!(found.detail.barcode, "00123");
+    assert_eq!(found.detail.presentation, "Unidad");
+    let other = product_service::lookup_barcode(&db, "00456")
+        .unwrap()
+        .unwrap();
+    assert_eq!(other.product.id, 1);
+    assert_eq!(other.detail.presentation, "Caja");
+    for code in ["123", "001", "1", "Original", "desconocido", "%", "_"] {
+        assert!(product_service::lookup_barcode(&db, code)
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[test]
+fn barcode_lookup_excludes_inactive_details_and_products_and_rejects_empty_input() {
+    let db = detail_fixture();
+    assert!(product_service::lookup_barcode(&db, "00999")
+        .unwrap()
+        .is_none());
+    product_service::deactivate(&db, 1).unwrap();
+    assert!(product_service::lookup_barcode(&db, "00123")
+        .unwrap()
+        .is_none());
+    for code in ["", " \r\n ", "00\n123", "00\t123"] {
+        assert!(product_service::lookup_barcode(&db, code).is_err());
+    }
+}
+
+#[test]
+fn barcode_lookup_treats_sql_characters_as_literal_text() {
+    let mut db = detail_fixture();
+    let code = "00' OR 1=1 --%_";
+    product_service::edit(&mut db, edit_input("Nombre", Some(1), code)).unwrap();
+    let found = product_service::lookup_barcode(&db, code).unwrap().unwrap();
+    assert_eq!(found.detail.barcode, code);
+    assert!(product_service::lookup_barcode(&db, "' OR 1=1 --")
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn editing_name_and_code_preserves_other_presentations_price_and_inventory() {
+    let mut db = detail_fixture();
+    let updated = product_service::edit(
+        &mut db,
+        edit_input("  Nuevo ' nombre  ", Some(1), " 0000123 "),
+    )
+    .unwrap();
+    assert_eq!(updated.name, "Nuevo ' nombre");
+    let details = product_repository::details(&db, 1).unwrap();
+    assert_eq!(details[0].barcode, "0000123");
+    assert_eq!(details[0].presentation, "Unidad");
+    assert_eq!(details[1].barcode, "00456");
+    let preserved: (i64, i64, i64, i64) = db
+        .query_row(
+            "SELECT d.PrecioVenta, i.StockTienda, i.StockBodega, i.StockMinimo
+         FROM ProductoDetalle d JOIN Inventario i ON i.ProductoDetalle_ID = d.ID WHERE d.ID = ?1",
+            [1],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(preserved, (1200, 7, 15, 3));
+}
+
+#[test]
+fn duplicate_inactive_or_active_codes_and_foreign_details_reject_entire_edit() {
+    let mut db = detail_fixture();
+    for (detail_id, barcode) in [(Some(1), "00456"), (None, "00999"), (Some(3), "123456")] {
+        assert!(
+            product_service::edit(&mut db, edit_input("No guardar", detail_id, barcode)).is_err()
+        );
+        assert_eq!(product_service::select(&db, 1).unwrap().name, "Original");
+        assert_eq!(
+            product_repository::details(&db, 1).unwrap()[0].barcode,
+            "00123"
+        );
+    }
+}
+
+#[test]
+fn new_code_clear_code_and_name_only_do_not_duplicate_or_remove_details() {
+    let mut db = detail_fixture();
+    product_service::edit(&mut db, edit_input("Nombre", None, "")).unwrap();
+    assert_eq!(product_repository::details(&db, 1).unwrap().len(), 2);
+    product_service::edit(&mut db, edit_input("Nombre", None, "000777")).unwrap();
+    let details = product_repository::details(&db, 1).unwrap();
+    assert_eq!(details.len(), 3);
+    assert_eq!(details[2].barcode, "000777");
+    product_service::edit(&mut db, edit_input("Nombre", Some(1), "")).unwrap();
+    let details = product_repository::details(&db, 1).unwrap();
+    assert_eq!(details.len(), 3);
+    assert_eq!(details[0].barcode, "");
+    assert_eq!(details[0].presentation, "Unidad");
+}
+
+#[test]
+fn invalid_edits_and_inactive_products_are_rejected_without_changes() {
+    let mut db = detail_fixture();
+    assert!(product_service::edit(&mut db, edit_input("  ", Some(1), "123")).is_err());
+    assert!(product_service::edit(&mut db, edit_input("Nombre", Some(1), "12\n34")).is_err());
+    assert!(product_service::edit(&mut db, edit_input("Nombre", Some(0), "123")).is_err());
+    product_service::deactivate(&db, 1).unwrap();
+    assert!(product_service::edit(&mut db, edit_input("Nombre", Some(1), "123")).is_err());
+    assert_eq!(
+        product_repository::details(&db, 1).unwrap()[0].barcode,
+        "00123"
+    );
+}
+
+#[test]
+fn failed_barcode_write_rolls_back_name_change() {
+    let mut db = detail_fixture();
+    db.execute_batch(
+        "CREATE TRIGGER reject_code BEFORE UPDATE OF CodigoBarras ON ProductoDetalle
+        BEGIN SELECT RAISE(ABORT, 'rechazo de prueba'); END;",
+    )
+    .unwrap();
+    assert!(product_service::edit(&mut db, edit_input("No guardar", Some(1), "123456")).is_err());
+    assert_eq!(product_service::select(&db, 1).unwrap().name, "Original");
+    assert_eq!(
+        product_repository::details(&db, 1).unwrap()[0].barcode,
+        "00123"
+    );
+}
+
 #[test]
 fn add_list_and_deactivate_preserves_record() {
     let connection = fixture();

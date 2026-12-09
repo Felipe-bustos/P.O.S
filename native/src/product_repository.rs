@@ -14,6 +14,125 @@ pub struct Product {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct ProductDetail {
+    pub id: i64,
+    pub barcode: String,
+    pub presentation: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BarcodeMatch {
+    pub product: Product,
+    pub detail: ProductDetail,
+    pub unit_price: i64,
+}
+
+// Búsqueda exacta autorizada: el código comercial nunca se interpreta como ID.
+pub fn find_barcode(
+    connection: &Connection,
+    barcode: &str,
+) -> Result<Option<BarcodeMatch>, AppError> {
+    Ok(connection
+        .query_row(
+            "SELECT p.ID, COALESCE(p.Nombre, ''), p.Categoria_ID, c.Nombre,
+                d.ID, d.CodigoBarras, COALESCE(d.Presentacion, ''), d.PrecioVenta
+         FROM ProductoDetalle d JOIN Producto p ON p.ID = d.Producto_ID
+         LEFT JOIN Categoria c ON c.ID = p.Categoria_ID
+         WHERE d.CodigoBarras = ?1 AND d.Activo = 1 AND p.Activo = 1",
+            [barcode],
+            |row| {
+                Ok(BarcodeMatch {
+                    product: read_product(row)?,
+                    detail: ProductDetail {
+                        id: row.get(4)?,
+                        barcode: row.get(5)?,
+                        presentation: row.get(6)?,
+                    },
+                    unit_price: row.get(7)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+pub struct ProductEdit {
+    pub id: i64,
+    pub name: String,
+    pub detail_id: Option<i64>,
+    pub barcode: String,
+}
+
+// Autorización humana expresa: editar nombre y código, sin modificar el esquema.
+pub fn details(connection: &Connection, product_id: i64) -> Result<Vec<ProductDetail>, AppError> {
+    let mut statement = connection.prepare(
+        "SELECT ID, COALESCE(CodigoBarras, ''), COALESCE(Presentacion, '')
+         FROM ProductoDetalle WHERE Producto_ID = ?1 AND Activo = 1 ORDER BY ID",
+    )?;
+    let rows = statement.query_map([product_id], |row| {
+        Ok(ProductDetail {
+            id: row.get(0)?,
+            barcode: row.get(1)?,
+            presentation: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn update_details(
+    connection: &mut Connection,
+    edit: &ProductEdit,
+) -> Result<Product, AppError> {
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    find_active(&transaction, edit.id)?;
+    if let Some(detail_id) = edit.detail_id {
+        let available: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ProductoDetalle WHERE ID = ?1 AND Producto_ID = ?2 AND Activo = 1)",
+            params![detail_id, edit.id],
+            |row| row.get(0),
+        )?;
+        if !available {
+            return Err(AppError::Validation(
+                "La presentación ya no está disponible para este producto. Vuelve a abrir el editor.".into(),
+            ));
+        }
+    }
+    if !edit.barcode.is_empty() {
+        let duplicate: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ProductoDetalle WHERE CodigoBarras = ?1 AND (?2 IS NULL OR ID <> ?2))",
+            params![edit.barcode, edit.detail_id],
+            |row| row.get(0),
+        )?;
+        if duplicate {
+            return Err(AppError::Validation(
+                "Ese código de barras ya está asignado a otra presentación, activa o inactiva."
+                    .into(),
+            ));
+        }
+    }
+    transaction.execute(
+        "UPDATE Producto SET Nombre = ?1 WHERE ID = ?2 AND Activo = 1",
+        params![edit.name, edit.id],
+    )?;
+    let barcode = (!edit.barcode.is_empty()).then_some(edit.barcode.as_str());
+    if let Some(detail_id) = edit.detail_id {
+        transaction.execute(
+            "UPDATE ProductoDetalle SET CodigoBarras = ?1 WHERE ID = ?2 AND Producto_ID = ?3 AND Activo = 1",
+            params![barcode, detail_id, edit.id],
+        )?;
+    } else if barcode.is_some() {
+        transaction.execute(
+            "INSERT INTO ProductoDetalle (Producto_ID, CodigoBarras) VALUES (?1, ?2)",
+            params![edit.id, barcode],
+        )?;
+    }
+    // Leer antes de confirmar evita informar un fallo de guardado después del commit.
+    let updated = find_active(&transaction, edit.id)?;
+    transaction.commit()?;
+    Ok(updated)
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Category {
     pub id: i64,
     pub name: String,

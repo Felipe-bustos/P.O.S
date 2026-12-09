@@ -1,0 +1,343 @@
+import { ScrollView } from "std-widgets.slint";
+import { SalesUi } from "state.slint";
+import { SaleTheme } from "theme.slint";
+import { SaleButton, SaleField, SaleLabel, SaleModal } from "controls.slint";
+
+export component SalesView inherits Rectangle {
+    callback back();
+    callback new-product();
+    background: SaleTheme.background;
+    private property <bool> can-edit: !SalesUi.modal-open && !SalesUi.completed && !SalesUi.lookup-busy;
+    forward-focus: keyboard;
+    private property <int> focus-request: SalesUi.focus-request;
+    changed focus-request => { if (!SalesUi.modal-open && !SalesUi.completed) { search.focus(); search.select-all(); } }
+    keyboard := FocusScope {
+        width: parent.width; height: parent.height;
+        forward-focus: search;
+        key-pressed(event) => {
+            if (event.text == Key.Escape && SalesUi.modal-open) { SalesUi.dismiss(); return accept; }
+            if (root.can-edit) {
+                if (event.text == Key.F2) { search.focus(); search.select-all(); return accept; }
+                if (event.text == Key.F4) { SalesUi.edit-quantity(SalesUi.selected-id); return accept; }
+                if (event.text == Key.F12) { SalesUi.open-payment(); return accept; }
+                if (!search.input-focused && !discount.input-focused) {
+                    if (event.text == Key.Delete) { SalesUi.remove-selected(); return accept; }
+                    if (event.text == Key.UpArrow) { SalesUi.select-offset(-1); return accept; }
+                    if (event.text == Key.DownArrow) { SalesUi.select-offset(1); return accept; }
+                }
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 16px; spacing: SaleTheme.gap;
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    spacing: 2px; horizontal-stretch: 1;
+                    SaleLabel { text: "ALMACÉN LOCAL  /  VENTAS"; font-size: SaleTheme.small-size; color: SaleTheme.muted; }
+                    SaleLabel { text: "Caja de ventas"; font-size: SaleTheme.heading-size; font-weight: 700; }
+                }
+                SaleLabel { text: SalesUi.completed ? "Simulación finalizada" : "Compra en curso"; color: SaleTheme.success; }
+                SaleButton { text: "Editar productos"; horizontal-stretch: 0; enabled: !SalesUi.modal-open && !SalesUi.lookup-busy; clicked => { root.back(); } }
+                SaleButton { text: "Agregar producto"; horizontal-stretch: 0; enabled: !SalesUi.modal-open && !SalesUi.lookup-busy; clicked => { root.new-product(); } }
+            }
+            Rectangle {
+                height: 36px; background: SaleTheme.notice; border-radius: SaleTheme.radius;
+                SaleLabel { x: 12px; width: parent.width - 24px; text: SalesUi.live-catalog ? "CATÁLOGO REAL · Compra en memoria y cobro simulado. No registra ventas ni movimientos de inventario." : "MODO DEMOSTRACIÓN · Catálogo ficticio. No registra ventas, pagos ni movimientos de inventario."; font-size: SaleTheme.small-size; color: SaleTheme.warning; }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                search := SaleField {
+                    init => { self.focus(); }
+                    text <=> SalesUi.query; placeholder: SalesUi.live-catalog ? "F2 · Escanea o escribe el código de barras" : "F2 · Código demo, nombre o presentación";
+                    enabled: root.can-edit;
+                    edited => { SalesUi.search-edited(); }
+                    accepted => { if (root.can-edit) { SalesUi.search(); } }
+                }
+                SaleButton { text: SalesUi.lookup-busy ? "Buscando..." : "Buscar / Enter"; horizontal-stretch: 0; primary: true; enabled: root.can-edit; clicked => { SalesUi.search(); } }
+                if !SalesUi.live-catalog: SaleButton { text: SalesUi.frequent-open ? "Ocultar rápidos" : "Productos rápidos"; horizontal-stretch: 0; enabled: root.can-edit; clicked => { SalesUi.frequent-open = !SalesUi.frequent-open; } }
+                SaleButton { text: SalesUi.live-catalog ? "Usar demo" : "Catálogo real"; horizontal-stretch: 0; enabled: root.can-edit; clicked => { SalesUi.switch-catalog(); } }
+            }
+            SaleLabel { text: SalesUi.message; color: SalesUi.error ? SaleTheme.error : SaleTheme.muted; font-size: SaleTheme.message-size; }
+            if SalesUi.completed: Rectangle {
+                height: 148px; background: SaleTheme.surface; border-radius: SaleTheme.radius;
+                border-color: SaleTheme.border; border-width: 1px;
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    SaleLabel { text: "Boleta PDF de esta venta · DOCUMENTO DE PRUEBA SIN VALIDEZ TRIBUTARIA"; font-weight: 600; font-size: SaleTheme.small-size; }
+                    SaleLabel { text: SalesUi.receipt-status; wrap: word-wrap; color: SalesUi.receipt-error ? SaleTheme.error : SaleTheme.muted; font-size: SaleTheme.small-size; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if !SalesUi.receipt-ready: SaleButton { text: SalesUi.receipt-busy ? "Generando..." : "Generar PDF"; horizontal-stretch: 0; enabled: !SalesUi.receipt-busy; clicked => { SalesUi.generate-receipt(); } }
+                        SaleButton { text: "Ver PDF"; horizontal-stretch: 0; enabled: SalesUi.receipt-ready && !SalesUi.receipt-busy; clicked => { SalesUi.open-receipt(); } }
+                        SaleField { text <=> SalesUi.receipt-save-path; placeholder: "Ruta para guardar una copia .pdf"; enabled: SalesUi.receipt-ready && !SalesUi.receipt-busy; }
+                        SaleButton { text: "Guardar PDF"; horizontal-stretch: 0; enabled: SalesUi.receipt-ready && !SalesUi.receipt-busy; clicked => { SalesUi.save-receipt(); } }
+                        SaleButton { text: "Imprimir"; horizontal-stretch: 0; enabled: SalesUi.receipt-ready && !SalesUi.receipt-busy; clicked => { SalesUi.print-receipt(); } }
+                    }
+                }
+            }
+            if SalesUi.live-catalog && SalesUi.lookup-name != "": SaleLabel { text: SalesUi.lookup-name + " · " + SalesUi.lookup-description; font-weight: 600; }
+            HorizontalLayout {
+                spacing: SaleTheme.gap; vertical-stretch: 1;
+                Rectangle {
+                    background: SaleTheme.surface; border-color: SaleTheme.border; border-width: 1px; border-radius: SaleTheme.radius;
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 1px; spacing: 0px;
+                        Rectangle {
+                            height: 38px; background: SaleTheme.selected;
+                            SaleLabel { x: 12px; width: parent.width - 24px; text: "Compra actual · " + SalesUi.line-count + " líneas"; font-weight: 600; }
+                        }
+                        ScrollView {
+                            vertical-stretch: 1; content-width: max(940px, self.visible-width);
+                            VerticalLayout {
+                                spacing: 0px; alignment: start;
+                                Rectangle {
+                                    height: 38px; background: SaleTheme.background;
+                                    HorizontalLayout {
+                                        padding-left: 12px; padding-right: 12px; spacing: 8px;
+                                        SaleLabel { text: "Código"; width: 100px; font-size: SaleTheme.small-size; }
+                                        SaleLabel { text: "Producto / presentación"; min-width: 150px; horizontal-stretch: 1; font-size: SaleTheme.small-size; }
+                                        SaleLabel { text: "Cantidad"; width: 76px; horizontal-alignment: right; font-size: SaleTheme.small-size; }
+                                        SaleLabel { text: "P. unitario"; width: 92px; horizontal-alignment: right; font-size: SaleTheme.small-size; }
+                                        SaleLabel { text: "Descuento"; width: 86px; horizontal-alignment: right; font-size: SaleTheme.small-size; }
+                                        SaleLabel { text: "Total"; width: 102px; horizontal-alignment: right; font-size: SaleTheme.small-size; }
+                                        SaleLabel { text: "Acciones"; width: 184px; horizontal-alignment: center; font-size: SaleTheme.small-size; }
+                                    }
+                                }
+                                if SalesUi.line-count == 0: Rectangle {
+                                    height: 138px;
+                                    VerticalLayout {
+                                        padding: 24px; spacing: 8px; alignment: start;
+                                        SaleLabel { text: "La compra está vacía"; font-size: SaleTheme.value-size; font-weight: 600; }
+                                        SaleLabel { text: SalesUi.live-catalog ? "Escanea un producto del catálogo real para agregarlo a la compra." : "Prueba el código 1001, busca Arroz o abre Productos rápidos."; color: SaleTheme.muted; }
+                                        SaleLabel { text: SalesUi.live-catalog ? "Se usa el precio de su presentación. Sin precio válido, no se agrega." : "Productos por peso: 1005 y 1006. Cantidades de hasta 3 decimales."; color: SaleTheme.muted; font-size: SaleTheme.small-size; }
+                                    }
+                                }
+                                for line in SalesUi.rows: Rectangle {
+                                    height: 78px;
+                                    background: line.id == SalesUi.selected-id ? SaleTheme.selected : SaleTheme.surface;
+                                    Rectangle { x: 0px; width: 4px; background: line.id == SalesUi.recent-id ? SaleTheme.success : transparent; }
+                                    TouchArea { enabled: root.can-edit; clicked => { row-keys.focus(); SalesUi.select-line(line.id); } }
+                                    row-keys := FocusScope { width: 0px; enabled: root.can-edit; key-pressed(event) => { if (event.text == Key.Return || event.text == Key.Space) { SalesUi.select-line(line.id); return accept; } return reject; } }
+                                    HorizontalLayout {
+                                        padding: 12px; spacing: 8px;
+                                        SaleLabel { text: line.barcode; width: 100px; font-size: SaleTheme.small-size; }
+                                        VerticalLayout {
+                                            spacing: 2px; min-width: 150px; horizontal-stretch: 1;
+                                            SaleLabel { text: line.name; font-weight: 600; }
+                                            SaleLabel { text: line.presentation; font-size: SaleTheme.caption-size; color: SaleTheme.muted; }
+                                        }
+                                        SaleButton { text: line.quantity; width: 76px; compact: true; enabled: root.can-edit; clicked => { SalesUi.edit-quantity(line.id); } }
+                                        SaleLabel { text: line.price; width: 92px; horizontal-alignment: right; }
+                                        SaleLabel { text: line.discount; width: 86px; horizontal-alignment: right; }
+                                        SaleLabel { text: line.total; width: 102px; horizontal-alignment: right; font-weight: 600; }
+                                        HorizontalLayout {
+                                            width: 184px; spacing: 8px;
+                                            SaleButton { text: "−"; width: 44px; compact: true; enabled: root.can-edit; clicked => { SalesUi.change-quantity(line.id, -1); } }
+                                            SaleButton { text: "+"; width: 44px; compact: true; enabled: root.can-edit; clicked => { SalesUi.change-quantity(line.id, 1); } }
+                                            SaleButton {
+                                                text: "Quitar"; width: 80px; compact: true; danger: true;
+                                                accessible-label: "Quitar " + line.name + " de la venta";
+                                                enabled: root.can-edit;
+                                                clicked => { SalesUi.select-line(line.id); SalesUi.remove-selected(); }
+                                            }
+                                        }
+                                    }
+                                    Rectangle { y: parent.height - 1px; height: 1px; background: SaleTheme.border; }
+                                }
+                            }
+                        }
+                    }
+                }
+                if SalesUi.frequent-open && !SalesUi.live-catalog: Rectangle {
+                    width: 252px; background: SaleTheme.surface; border-radius: SaleTheme.radius; border-width: 1px; border-color: SaleTheme.border;
+                    VerticalLayout {
+                        padding: 12px; spacing: 8px;
+                        SaleLabel { text: "Productos de demostración"; font-weight: 600; font-size: SaleTheme.message-size; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            SaleButton { text: "Todos"; compact: true; selected: SalesUi.category == ""; enabled: root.can-edit; clicked => { SalesUi.choose-category(""); } }
+                            SaleButton { text: "Despensa"; compact: true; selected: SalesUi.category == "Despensa"; enabled: root.can-edit; clicked => { SalesUi.choose-category("Despensa"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            SaleButton { text: "Bebidas"; compact: true; selected: SalesUi.category == "Bebidas"; enabled: root.can-edit; clicked => { SalesUi.choose-category("Bebidas"); } }
+                            SaleButton { text: "Frescos"; compact: true; selected: SalesUi.category == "Frescos"; enabled: root.can-edit; clicked => { SalesUi.choose-category("Frescos"); } }
+                        }
+                        ScrollView {
+                            vertical-stretch: 1; horizontal-scrollbar-policy: always-off; content-width: self.visible-width;
+                            VerticalLayout {
+                                spacing: 8px; padding-right: 6px; alignment: start;
+                                if SalesUi.catalog.length == 0: SaleLabel { text: "Sin coincidencias."; color: SaleTheme.muted; }
+                                for product in SalesUi.catalog: Rectangle {
+                                    height: 126px; border-radius: SaleTheme.radius; border-color: SaleTheme.border; border-width: 1px;
+                                    VerticalLayout {
+                                        padding: 10px; spacing: 4px;
+                                        SaleLabel { text: product.name + " · " + product.price; font-weight: 600; }
+                                        SaleLabel { text: product.presentation + " · " + product.barcode; color: SaleTheme.muted; font-size: SaleTheme.caption-size; }
+                                        SaleButton { text: "Agregar"; enabled: root.can-edit; clicked => { SalesUi.add-product(product.id); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: 144px; background: SaleTheme.surface; border-radius: SaleTheme.radius; border-width: 1px; border-color: SaleTheme.border;
+                VerticalLayout {
+                    padding: 12px; spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 2px; min-width: 100px;
+                            SaleLabel { text: "Subtotal"; color: SaleTheme.muted; font-size: SaleTheme.small-size; }
+                            SaleLabel { text: SalesUi.subtotal; font-size: SaleTheme.value-size; }
+                        }
+                        VerticalLayout {
+                            spacing: 2px; min-width: 110px;
+                            SaleLabel { text: "Desc. de líneas"; color: SaleTheme.muted; font-size: SaleTheme.small-size; }
+                            SaleLabel { text: SalesUi.line-discounts; font-size: SaleTheme.value-size; }
+                        }
+                        VerticalLayout {
+                            spacing: 2px; width: 155px;
+                            SaleLabel { text: "Descuento general ($)"; color: SaleTheme.muted; font-size: SaleTheme.small-size; }
+                            discount := SaleField { text <=> SalesUi.general-discount; placeholder: "Pesos enteros"; enabled: root.can-edit; accepted => { SalesUi.apply-discount(); } }
+                        }
+                        SaleButton { text: "Aplicar"; horizontal-stretch: 0; enabled: root.can-edit; clicked => { SalesUi.apply-discount(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        VerticalLayout {
+                            spacing: 2px; min-width: 185px;
+                            SaleLabel { text: "TOTAL A PAGAR"; color: SaleTheme.muted; font-size: SaleTheme.small-size; horizontal-alignment: right; }
+                            SaleLabel { text: SalesUi.total; color: SaleTheme.primary; font-size: SaleTheme.total-size; font-weight: 700; horizontal-alignment: right; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        SaleButton { text: "Cantidad · F4"; horizontal-stretch: 0; enabled: root.can-edit && SalesUi.selected-id != 0; clicked => { SalesUi.edit-quantity(SalesUi.selected-id); } }
+                        SaleButton { text: "Quitar · Supr"; horizontal-stretch: 0; enabled: root.can-edit && SalesUi.selected-id != 0; clicked => { SalesUi.remove-selected(); } }
+                        SaleButton { text: "Cancelar venta"; horizontal-stretch: 0; danger: true; enabled: root.can-edit && SalesUi.line-count > 0; clicked => { SalesUi.request-cancel(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        if !SalesUi.completed: SaleButton { text: "Cobrar · F12"; width: 180px; primary: true; enabled: root.can-edit && SalesUi.can-pay; clicked => { SalesUi.open-payment(); } }
+                        if SalesUi.completed: SaleButton { text: "Nueva venta simulada"; primary: true; enabled: !SalesUi.receipt-busy; clicked => { SalesUi.new-sale(); } }
+                    }
+                }
+            }
+        }
+
+        if SalesUi.modal-open: Rectangle { width: parent.width; height: parent.height; background: SaleTheme.overlay; TouchArea { } }
+
+        if SalesUi.quantity-open: SaleModal {
+            width: min(560px, parent.width - 32px); height: 422px;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            VerticalLayout {
+                padding: 24px; spacing: 12px;
+                SaleLabel { text: "Cantidad y descuento"; font-size: SaleTheme.dialog-title-size; font-weight: 600; }
+                SaleLabel { text: SalesUi.quantity-name; font-weight: 600; }
+                SaleLabel { text: SalesUi.quantity-hint; color: SaleTheme.muted; font-size: SaleTheme.small-size; }
+                SaleField { init => { self.focus(); self.select-all(); } text <=> SalesUi.quantity-text; placeholder: "Cantidad"; accepted => { SalesUi.save-quantity(); } }
+                SaleLabel { text: "Descuento de toda la línea ($)"; color: SaleTheme.muted; }
+                SaleField { text <=> SalesUi.line-discount-text; placeholder: "Pesos enteros"; accepted => { SalesUi.save-quantity(); } }
+                SaleLabel { text: SalesUi.error ? SalesUi.message : "Importes fraccionarios: redondeo al peso más cercano; mitad hacia arriba."; wrap: word-wrap; font-size: SaleTheme.small-size; color: SalesUi.error ? SaleTheme.error : SaleTheme.muted; }
+                HorizontalLayout { spacing: 12px;
+                    SaleButton { text: "Volver"; clicked => { SalesUi.dismiss(); } }
+                    SaleButton { text: "Aplicar cambios"; primary: true; clicked => { SalesUi.save-quantity(); } }
+                }
+            }
+        }
+
+        if SalesUi.cancel-open: SaleModal {
+            width: min(540px, parent.width - 32px); height: 245px;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            VerticalLayout {
+                padding: 24px; spacing: 16px;
+                SaleLabel { text: "¿Cancelar esta compra?"; font-size: SaleTheme.dialog-title-size; font-weight: 600; }
+                SaleLabel { text: "Se quitarán las " + SalesUi.line-count + " líneas de la simulación. No afecta ventas ni inventario real."; wrap: word-wrap; }
+                HorizontalLayout { spacing: 12px;
+                    SaleButton { text: "Seguir comprando"; clicked => { SalesUi.dismiss(); } }
+                    SaleButton { text: "Sí, cancelar compra"; danger: true; clicked => { SalesUi.confirm-cancel(); } }
+                }
+            }
+        }
+
+        if SalesUi.payment-open: SaleModal {
+            width: min(900px, parent.width - 32px); height: min(664px, parent.height - 32px);
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            VerticalLayout {
+                padding: 24px; spacing: 14px;
+                SaleLabel { text: "Cobro simulado"; font-size: SaleTheme.heading-size; font-weight: 700; }
+                SaleLabel { text: "¿Cómo paga el cliente?"; color: SaleTheme.muted; font-size: SaleTheme.message-size; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    SaleButton { text: "Efectivo"; selected: SalesUi.payment-method == 0; clicked => { SalesUi.choose-payment-method(0); } }
+                    SaleButton { text: "Tarjeta"; selected: SalesUi.payment-method == 1 || SalesUi.payment-method == 2; clicked => { SalesUi.choose-payment-method(1); } }
+                    SaleButton { text: "Mixto / otros"; selected: SalesUi.payment-method == 3; clicked => { SalesUi.choose-payment-method(3); } }
+                }
+                HorizontalLayout {
+                    spacing: 24px; vertical-stretch: 1;
+                    ScrollView {
+                        horizontal-stretch: 1; horizontal-scrollbar-policy: always-off; content-width: self.visible-width;
+                        VerticalLayout {
+                            spacing: 12px; padding-right: 8px; alignment: start;
+                            if SalesUi.payment-method == 0: VerticalLayout {
+                                spacing: 14px;
+                                SaleLabel { text: "¿Con cuánto paga?"; font-size: SaleTheme.value-size; font-weight: 600; }
+                                SaleLabel { text: "Efectivo que entrega el cliente ($)"; color: SaleTheme.muted; }
+                                SaleField { init => { self.focus(); self.select-all(); } text <=> SalesUi.received; placeholder: "Ejemplo: 10000"; edited => { SalesUi.payment-edited(); } }
+                                SaleButton { text: "Paga el monto exacto"; clicked => { SalesUi.exact-cash(); } }
+                                SaleLabel { text: "El vuelto se calcula automáticamente. Escribe pesos enteros, sin puntos ni comas."; wrap: word-wrap; color: SaleTheme.muted; }
+                            }
+                            if SalesUi.payment-method == 1 || SalesUi.payment-method == 2: VerticalLayout {
+                                spacing: 14px;
+                                SaleLabel { text: "Pago con tarjeta"; font-size: SaleTheme.value-size; font-weight: 600; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    SaleButton { text: "Débito"; selected: SalesUi.payment-method == 1; clicked => { SalesUi.choose-payment-method(1); } }
+                                    SaleButton { text: "Crédito"; selected: SalesUi.payment-method == 2; clicked => { SalesUi.choose-payment-method(2); } }
+                                }
+                                SaleLabel { text: "Monto a pagar: " + SalesUi.total; font-size: SaleTheme.value-size; font-weight: 600; }
+                                SaleLabel { text: "Con tarjeta no hay vuelto en efectivo. Esta pantalla simula el registro; no cobra a un terminal bancario."; wrap: word-wrap; color: SaleTheme.muted; }
+                                SaleLabel { text: "Referencia de pago (opcional)"; color: SaleTheme.muted; }
+                                SaleField { text <=> SalesUi.reference; placeholder: "Referencia de pago simulado"; }
+                            }
+                            if SalesUi.payment-method == 3: VerticalLayout {
+                                spacing: 10px;
+                                SaleLabel { text: "Importes aplicados ($ sin separadores)"; color: SaleTheme.muted; }
+                                HorizontalLayout { spacing: 12px; SaleLabel { text: "Efectivo aplicado"; width: 145px; } SaleField { text <=> SalesUi.cash; placeholder: "Efectivo aplicado"; edited => { SalesUi.payment-edited(); } } }
+                                HorizontalLayout { spacing: 12px; SaleLabel { text: "Débito"; width: 145px; } SaleField { text <=> SalesUi.debit; placeholder: "Débito aplicado"; edited => { SalesUi.payment-edited(); } } }
+                                HorizontalLayout { spacing: 12px; SaleLabel { text: "Crédito"; width: 145px; } SaleField { text <=> SalesUi.credit; placeholder: "Crédito aplicado"; edited => { SalesUi.payment-edited(); } } }
+                                HorizontalLayout { spacing: 12px; SaleLabel { text: "Transferencia"; width: 145px; } SaleField { text <=> SalesUi.transfer; placeholder: "Transferencia aplicada"; edited => { SalesUi.payment-edited(); } } }
+                                HorizontalLayout { spacing: 12px; SaleLabel { text: "Efectivo recibido"; width: 145px; } SaleField { text <=> SalesUi.received; placeholder: "Billetes y monedas recibidos"; edited => { SalesUi.payment-edited(); } } }
+                                SaleLabel { text: "Referencia electrónica (opcional)"; color: SaleTheme.muted; font-size: SaleTheme.small-size; }
+                                SaleField { text <=> SalesUi.reference; placeholder: "Referencia de pago simulado"; }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        width: 268px; background: SaleTheme.background; border-radius: SaleTheme.radius;
+                        VerticalLayout {
+                            padding: 18px; spacing: 10px; alignment: start;
+                            SaleLabel { text: "TOTAL DE LA COMPRA"; color: SaleTheme.muted; font-size: SaleTheme.small-size; }
+                            SaleLabel { text: SalesUi.total; color: SaleTheme.primary; font-size: SaleTheme.total-size; font-weight: 700; }
+                            Rectangle { height: 1px; background: SaleTheme.border; }
+                            SaleLabel { text: "Total aplicado"; color: SaleTheme.muted; }
+                            SaleLabel { text: SalesUi.paid; font-size: SaleTheme.dialog-title-size; }
+                            SaleLabel { text: "Saldo pendiente"; color: SaleTheme.muted; }
+                            SaleLabel { text: SalesUi.remaining; font-size: SaleTheme.dialog-title-size; font-weight: 600; }
+                            SaleLabel { text: "Vuelto en efectivo"; color: SaleTheme.muted; }
+                            SaleLabel { text: SalesUi.change; color: SaleTheme.success; font-size: SaleTheme.dialog-title-size; font-weight: 600; }
+                            SaleLabel { text: "El vuelto no es un pago adicional."; font-size: SaleTheme.small-size; wrap: word-wrap; color: SaleTheme.muted; }
+                        }
+                    }
+                }
+                SaleLabel { text: SalesUi.payment-error == "" ? "Sin conexión bancaria: todos los pagos de esta pantalla son simulados." : SalesUi.payment-error; wrap: word-wrap; color: SalesUi.payment-error == "" ? SaleTheme.warning : SaleTheme.error; font-size: SaleTheme.message-size; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    SaleButton { text: "Volver a la compra"; clicked => { SalesUi.dismiss(); } }
+                    SaleButton { text: "Confirmar simulación"; primary: true; enabled: SalesUi.can-confirm; clicked => { SalesUi.confirm-payment(); } }
+                }
+            }
+        }
+    }
+}

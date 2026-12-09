@@ -1,0 +1,81 @@
+export struct SaleRow {
+    id: int, barcode: string, name: string, presentation: string,
+    quantity: string, price: string, discount: string, total: string,
+}
+export struct SaleCatalogRow { id: int, name: string, presentation: string, price: string, barcode: string }
+
+// Contrato de presentación; los callbacks solo modifican una simulación en memoria.
+export global SalesUi {
+    in-out property <[SaleRow]> rows;
+    in-out property <[SaleCatalogRow]> catalog;
+    in-out property <string> query;
+    in-out property <string> category;
+    in-out property <bool> live-catalog: true;
+    in-out property <bool> lookup-busy: false;
+    in-out property <string> lookup-name;
+    in-out property <string> lookup-description;
+    in-out property <string> message: "Escanea un código de demostración o busca por nombre.";
+    in-out property <bool> error: false;
+    in-out property <int> selected-id: 0;
+    in-out property <int> recent-id: 0;
+    in-out property <int> line-count: 0;
+    in-out property <string> subtotal: "$ 0";
+    in-out property <string> line-discounts: "$ 0";
+    in-out property <string> total: "$ 0";
+    in-out property <string> general-discount: "0";
+    in-out property <bool> can-pay: false;
+    in-out property <bool> frequent-open: false;
+    in-out property <bool> quantity-open: false;
+    in-out property <string> quantity-name;
+    in-out property <string> quantity-hint;
+    in-out property <string> quantity-text;
+    in-out property <string> line-discount-text;
+    in-out property <bool> cancel-open: false;
+    in-out property <bool> payment-open: false;
+    in-out property <int> payment-method: 0; // 0 efectivo; 1 débito; 2 crédito; 3 mixto/otros.
+    in-out property <bool> completed: false;
+    in-out property <bool> receipt-busy: false;
+    in-out property <bool> receipt-ready: false;
+    in-out property <bool> receipt-error: false;
+    in-out property <string> receipt-status;
+    in-out property <string> receipt-save-path;
+    in-out property <string> cash: "0";
+    in-out property <string> debit: "0";
+    in-out property <string> credit: "0";
+    in-out property <string> transfer: "0";
+    in-out property <string> received: "0";
+    in-out property <string> reference;
+    in-out property <string> paid: "$ 0";
+    in-out property <string> remaining: "$ 0";
+    in-out property <string> change: "$ 0";
+    in-out property <string> payment-error;
+    in-out property <bool> can-confirm: false;
+    out property <bool> modal-open: self.quantity-open || self.payment-open || self.cancel-open;
+    callback search-edited();
+    callback search();
+    callback switch-catalog();
+    callback choose-category(string);
+    callback add-product(int);
+    callback select-line(int);
+    callback select-offset(int);
+    callback change-quantity(int, int);
+    callback remove-selected();
+    callback edit-quantity(int);
+    callback save-quantity();
+    callback apply-discount();
+    callback open-payment();
+    callback payment-edited();
+    callback choose-payment-method(int);
+    callback exact-cash();
+    callback confirm-payment();
+    callback generate-receipt();
+    callback save-receipt();
+    callback open-receipt();
+    callback print-receipt();
+    callback receipt-result();
+    callback request-cancel();
+    callback confirm-cancel();
+    callback new-sale();
+    callback dismiss();
+    in-out property <int> focus-request: 0;
+}
