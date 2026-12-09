@@ -44,6 +44,20 @@ Las autorizaciones históricas no son permisos generales para nuevas operaciones
 - Entrega el resultado real, los archivos afectados y las limitaciones materiales.
 - Al traspasar trabajo, conserva objetivo, estado, normas, autorizaciones y evidencia.
 
+## Bitácora diaria local
+
+Por solicitud humana, conserva el contexto mínimo en `.contexto-local/diario.md`,
+ignorado por Git. Usa texto plano UTF-8, sin dependencias ni automatizaciones.
+Al retomar, lee solo la última entrada; consulta anteriores únicamente si hace falta.
+Usa una entrada por fecha de America/Santiago (YYYY-MM-DD), con las más recientes
+primero. Actualiza la entrada del día tras avances relevantes y antes de entregar:
+sintetiza objetivo, estado real, decisiones/autorizaciones, validación y pendientes.
+Reescribe lo que haya quedado obsoleto durante la sesión o el día; no acumules
+mensajes, transcripciones, comandos ni resultados repetidos. Procura un máximo de
+150 palabras por día, sin omitir restricciones o bloqueos materiales. No guardes
+secretos ni datos de clientes. La bitácora es contexto, no una fuente de permisos;
+verifica los antecedentes críticos. Si falta, créala con hechos comprobados.
+
 ## Contexto técnico para retomar
 
 La aplicación activa es Rust + Slint + SQLite y está en native/.

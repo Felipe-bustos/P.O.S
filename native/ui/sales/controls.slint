@@ -1,0 +1,72 @@
+import { SaleTheme } from "theme.slint";
+
+export component SaleButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> selected: false;
+    in property <bool> compact: false;
+    callback clicked();
+    min-width: root.compact ? 44px : label.preferred-width + 24px;
+    min-height: SaleTheme.control-height; max-height: SaleTheme.control-height;
+    border-radius: SaleTheme.radius;
+    background: !root.enabled ? SaleTheme.background : root.primary ? SaleTheme.primary : root.selected || touch.has-hover ? SaleTheme.selected : SaleTheme.surface;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? SaleTheme.focus : root.primary ? SaleTheme.primary : SaleTheme.border;
+    forward-focus: keys;
+    accessible-role: button; accessible-label: root.text; accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    label := Text {
+        x: 8px; width: parent.width - 16px; text: root.text; overflow: elide;
+        font-size: SaleTheme.font-size; horizontal-alignment: center; vertical-alignment: center;
+        color: !root.enabled ? SaleTheme.muted : root.primary ? SaleTheme.surface : root.danger ? SaleTheme.error : SaleTheme.text;
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { keys.focus(); root.clicked(); } }
+    keys := FocusScope {
+        width: 0px; enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+}
+
+export component SaleField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    out property <bool> input-focused: input.has-focus;
+    callback edited();
+    callback accepted();
+    public function select-all() { input.select-all(); }
+    min-height: SaleTheme.control-height; max-height: SaleTheme.control-height; min-width: 0px;
+    border-radius: SaleTheme.radius; background: SaleTheme.surface;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? SaleTheme.focus : SaleTheme.border;
+    forward-focus: input;
+    Text {
+        x: 12px; width: parent.width - 24px;
+        text: root.placeholder; visible: root.text == "";
+        color: SaleTheme.muted; font-size: SaleTheme.font-size; overflow: elide; vertical-alignment: center;
+    }
+    input := TextInput {
+        x: 12px; y: 10px; width: parent.width - 24px; height: 24px;
+        text <=> root.text; enabled: root.enabled; single-line: true;
+        color: SaleTheme.text; font-size: SaleTheme.font-size;
+        selection-background-color: SaleTheme.primary; selection-foreground-color: SaleTheme.surface;
+        accessible-label: root.placeholder;
+        edited => { root.edited(); }
+        accepted => { root.accepted(); }
+    }
+}
+
+export component SaleLabel inherits Text {
+    color: SaleTheme.text; font-size: SaleTheme.font-size;
+    vertical-alignment: center; overflow: elide;
+}
+
+export component SaleModal inherits Rectangle {
+    background: SaleTheme.surface; border-radius: 12px;
+    border-width: 1px; border-color: SaleTheme.border;
+}

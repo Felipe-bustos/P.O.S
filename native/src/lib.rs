@@ -7,5 +7,7 @@ pub mod health_repository;
 pub mod health_service;
 pub mod product_repository;
 pub mod product_service;
+pub mod receipt_lab;
+pub mod sales;
 
 slint::include_modules!();

@@ -1,7 +1,10 @@
 
 import { ScrollView, AboutSlint, Palette } from "std-widgets.slint";
+import { SalesView } from "sales/sales-view.slint";
+export { SalesUi, SaleRow, SaleCatalogRow } from "sales/state.slint";
 
 export struct ProductRow { id: string, name: string, category: string }
+export struct DetailRow { id: string, label: string }
 export struct CategoryRow { id: string, name: string, depth: int, has-children: bool, expanded: bool }
 
 // Escape se comparte entre controles reutilizados y el dialogo que los contiene.
@@ -164,7 +167,7 @@ component TreeItem inherits Rectangle {
 // Autor: Felipe Bustos | Fecha: 2026-11-01
 // Rediseno aprobado: presentacion oscura, sin cambios de esquema ni datos de ejemplo.
 export component AppWindow inherits Window {
-    title: "Almacén Local · Productos";
+    title: root.current-view == 3 ? "Almacén Local · Ventas simuladas" : "Almacén Local · Productos";
     preferred-width: 1120px;
     preferred-height: 730px;
     min-width: 960px;
@@ -193,22 +196,34 @@ export component AppWindow inherits Window {
     in property <bool> has-next;
     in-out property <string> product-name;
     in-out property <string> search-text;
+    in-out property <string> barcode-text;
+    in-out property <string> barcode-message: "Escribe el código y pulsa Enter o Buscar.";
+    in-out property <bool> barcode-found: false;
+    in property <string> barcode-result-name;
+    in property <string> barcode-result-description;
     in-out property <bool> category-editor-open: false;
     in property <[CategoryRow]> editor-categories;
     in property <string> editor-category-id;
     in property <string> editor-category-title;
     in-out property <bool> new-product-open: false;
+    in-out property <bool> product-editor-open: false;
+    in-out property <string> edit-name;
+    in-out property <string> edit-barcode;
+    in property <string> edit-detail-id;
+    in property <[DetailRow]> product-details;
+    private property <int> current-view: 3;
     private property <string> pending-id;
     private property <string> pending-name;
     private property <bool> configuration-open: false;
     private property <bool> show-about: false;
     private property <bool> confirm-clear: false;
-    private property <bool> modal-open: root.category-editor-open || root.new-product-open || root.configuration-open || root.pending-id != "";
+    private property <bool> modal-open: root.product-editor-open || root.category-editor-open || root.new-product-open || root.configuration-open || root.pending-id != "";
     private property <bool> can-act: !root.busy && !root.modal-open;
     callback check-storage();
     callback refresh-products();
     callback search-products();
     callback search-edited();
+    callback lookup-barcode();
     callback add-product();
     callback deactivate-product(string);
     callback select-product(string);
@@ -220,16 +235,33 @@ export component AppWindow inherits Window {
     callback open-category-editor();
     callback choose-editor-category(string);
     callback toggle-editor-category(string);
+    callback open-product-editor();
+    callback choose-product-detail(string);
+    callback save-product-edit();
     public function focus-modal() { modal-keys.focus(); }
     public function close-modals() {
         if (!root.busy) {
             root.category-editor-open = false; root.new-product-open = false;
+            root.product-editor-open = false;
             root.configuration-open = false; root.pending-id = ""; root.confirm-clear = false;
         }
     }
 
-    Rectangle {
-        x: 20px; y: 16px; width: parent.width - 40px; height: parent.height - 32px;
+    if root.current-view != 3: Rectangle {
+        x: 16px; y: 16px; width: 208px; height: parent.height - 32px;
+        background: #222222; border-radius: 20px;
+        VerticalLayout {
+            padding: 14px; spacing: 12px;
+            Text { text: "Almacén Local"; color: #fafafa; font-size: 22px; font-weight: 600; }
+            Text { text: "Productos"; color: #bdbdbd; font-size: 16px; }
+            Action { text: "Ventas"; left-align: true; enabled: root.can-act; clicked => { root.current-view = 3; } }
+            Action { text: "Editar productos"; left-align: true; primary: root.current-view == 1; enabled: root.can-act; clicked => { root.current-view = 1; } }
+            Action { text: "Agregar producto"; left-align: true; primary: root.current-view == 2; enabled: root.can-act; clicked => { root.current-view = 2; } }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+    if root.current-view != 3: Rectangle {
+        x: 240px; y: 16px; width: parent.width - 256px; height: parent.height - 32px;
         background: #272727; border-color: #3e3e3e; border-width: 1px; border-radius: 24px;
         VerticalLayout {
             padding: 22px; spacing: 16px;
@@ -237,13 +269,12 @@ export component AppWindow inherits Window {
                 spacing: 12px;
                 VerticalLayout {
                     spacing: 2px; horizontal-stretch: 1;
-                    Text { text: "Productos"; color: #fafafa; font-size: 30px; font-weight: 600; }
-                    Text { text: "Busca y selecciona productos de tu almacén"; color: #bdbdbd; font-size: 17px; }
+                    Text { text: root.current-view == 1 ? "Editar productos" : "Agregar producto"; color: #fafafa; font-size: 30px; font-weight: 600; }
+                    Text { text: root.current-view == 1 ? "Busca y selecciona un producto" : "Incorpora un producto al catálogo"; wrap: word-wrap; color: #bdbdbd; font-size: 17px; }
                 }
-                Action { text: "+  Nuevo"; width: 132px; primary: true; enabled: root.can-act; clicked => { root.new-product-open = true; root.focus-modal(); } }
                 Action { text: "···"; width: 48px; accessible-name: "Administración y configuración"; quiet: true; enabled: root.can-act; clicked => { root.configuration-open = true; root.focus-modal(); } }
             }
-            search := Entry {
+            if root.current-view == 1: Entry {
                 text <=> root.search-text;
                 placeholder: "Buscar producto por nombre o ID...";
                 search: true; enabled: !root.modal-open;
@@ -254,10 +285,18 @@ export component AppWindow inherits Window {
                 text: root.status; wrap: word-wrap; font-size: 17px;
                 color: root.has-error ? #ffb4ab : #8fdfad;
             }
-            HorizontalLayout {
+            if root.current-view == 2: VerticalLayout {
+                spacing: 14px; alignment: start;
+                Text { text: "Nombre del producto"; color: #f2f2f2; font-weight: 600; }
+                Entry { text <=> root.product-name; placeholder: "Escribe el nombre"; enabled: root.can-act; accepted => { if (root.can-act) { root.add-product(); } } }
+                Text { text: "Se guardará sin categoría. Puedes clasificarlo desde Editar productos."; color: #bdbdbd; wrap: word-wrap; }
+                Action { text: "Guardar producto"; primary: true; enabled: root.can-act; clicked => { root.add-product(); } }
+            }
+            if root.current-view != 1: Rectangle { vertical-stretch: 1; }
+            if root.current-view == 1: HorizontalLayout {
                 spacing: 16px; vertical-stretch: 1;
                 VerticalLayout {
-                    width: (parent.width - 16px) * 0.49; spacing: 10px;
+                    width: (parent.width - 16px) * 0.30; spacing: 10px;
                     Text { text: "Categorías"; color: #f2f2f2; font-weight: 600; }
                     Rectangle {
                         background: transparent; border-color: #404040; border-width: 1px; border-radius: 18px;
@@ -284,6 +323,23 @@ export component AppWindow inherits Window {
                 }
                 VerticalLayout {
                     horizontal-stretch: 1; spacing: 10px;
+                    Rectangle {
+                        min-height: 158px; max-height: 158px;
+                        background: #292d35; border-color: #505568; border-width: 1px; border-radius: 18px;
+                        VerticalLayout {
+                            padding: 16px; spacing: 8px;
+                            Text { text: "Editar productos"; color: #f5f5f5; font-size: 20px; font-weight: 600; }
+                            Text {
+                                text: root.selected-id == "" ? "Selecciona un producto para editar nombre y códigos." : root.selected-name + " · ID " + root.selected-id;
+                                color: #bdbdbd; font-size: 16px; overflow: elide;
+                            }
+                            Action {
+                                text: "Editar producto"; primary: true;
+                                enabled: root.can-act && root.selected-id != "";
+                                clicked => { root.open-product-editor(); }
+                            }
+                        }
+                    }
                     Text { text: root.category-label; color: #f5f5f5; font-weight: 600; }
                     if root.category-id != "": Text { text: root.category-title; wrap: word-wrap; color: #bdbdbd; font-size: 15px; }
                     if root.busy: Text { text: "Cargando..."; color: #bdbdbd; }
@@ -305,7 +361,7 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             spacing: 10px; padding-right: 6px; alignment: start;
                             for product in root.products: Rectangle {
-                                height: product.id == root.selected-id ? 188px : 138px;
+                                height: product.id == root.selected-id ? 244px : 138px;
                                 vertical-stretch: 0;
                                 background: product.id == root.selected-id ? #292d35 : #282828;
                                 border-color: product.id == root.selected-id ? #7d75a8 : #414141;
@@ -323,10 +379,14 @@ export component AppWindow inherits Window {
                                         Rectangle { horizontal-stretch: 1; }
                                         Action { text: product.id == root.selected-id ? "✓ Seleccionado" : "Seleccionar"; quiet: true; enabled: root.can-act; clicked => { root.select-product(product.id); } }
                                     }
-                                    if product.id == root.selected-id: HorizontalLayout {
+                                    if product.id == root.selected-id: VerticalLayout {
                                         spacing: 8px;
-                                        Action { text: "Cambiar categoría"; enabled: root.can-act; clicked => { root.confirm-clear = false; root.open-category-editor(); } }
-                                        Action { text: "Desactivar"; quiet: true; danger: true; enabled: root.can-act; clicked => { root.pending-id = product.id; root.pending-name = product.name; root.focus-modal(); } }
+                                        Action { text: "Editar nombre y códigos"; enabled: root.can-act; clicked => { root.open-product-editor(); } }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Action { text: "Categoría"; enabled: root.can-act; clicked => { root.confirm-clear = false; root.open-category-editor(); } }
+                                            Action { text: "Desactivar"; quiet: true; danger: true; enabled: root.can-act; clicked => { root.pending-id = product.id; root.pending-name = product.name; root.focus-modal(); } }
+                                        }
                                     }
                                 }
                             }
@@ -343,6 +403,12 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.current-view == 3: SalesView {
+        width: parent.width; height: parent.height;
+        back => { root.current-view = 1; }
+        new-product => { root.current-view = 2; }
+    }
+
     // La superposicion bloquea el raton; los controles del fondo quedan fuera del tabulado.
     modal-keys := FocusScope {
         visible: root.modal-open; enabled: root.modal-open;
@@ -355,6 +421,39 @@ export component AppWindow inherits Window {
             return reject;
         }
         Rectangle { width: parent.width; height: parent.height; background: #00000099; TouchArea { } }
+
+        if root.product-editor-open: Rectangle {
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            width: min(720px, parent.width - 64px); height: min(610px, parent.height - 48px);
+            background: #272727; border-color: #4b4b4b; border-width: 1px; border-radius: 22px;
+            VerticalLayout {
+                padding: 22px; spacing: 10px;
+                Text { text: "Editar producto · ID " + root.selected-id; color: #f5f5f5; font-size: 25px; font-weight: 600; }
+                Text { text: "Nombre del producto"; color: #bdbdbd; font-size: 16px; }
+                Entry { text <=> root.edit-name; placeholder: "Nombre del producto"; enabled: !root.busy; }
+                Text { text: "Presentación que deseas editar"; color: #bdbdbd; font-size: 16px; }
+                ScrollView {
+                    vertical-stretch: 1; horizontal-scrollbar-policy: always-off; content-width: self.visible-width;
+                    VerticalLayout {
+                        spacing: 4px; padding-right: 8px; alignment: start;
+                        for detail in root.product-details: Action {
+                            text: detail.label; left-align: true; primary: root.edit-detail-id == detail.id;
+                            enabled: !root.busy; clicked => { root.choose-product-detail(detail.id); }
+                        }
+                    }
+                }
+                Action { text: "+ Nueva presentación con código"; primary: root.edit-detail-id == ""; enabled: !root.busy; clicked => { root.choose-product-detail(""); } }
+                Text { text: "Código de barras"; color: #bdbdbd; font-size: 16px; }
+                Entry { text <=> root.edit-barcode; placeholder: "Escanea o escribe el código completo"; enabled: !root.busy; }
+                Text { text: root.edit-detail-id == "" ? "Con un código se agregará una presentación sin descripción y con precio inicial 0. Vacío: solo cambia el nombre." : "Vacío: quita el código de esta presentación. Conserva su precio e inventario."; color: #bdbdbd; wrap: word-wrap; font-size: 15px; }
+                if root.has-error: Text { text: root.status; color: #ffb4ab; wrap: word-wrap; font-size: 16px; }
+                HorizontalLayout {
+                    spacing: 10px; alignment: end;
+                    Action { text: "Cancelar"; enabled: !root.busy; clicked => { root.product-editor-open = false; } }
+                    Action { text: root.busy ? "Guardando..." : "Guardar cambios"; primary: true; enabled: !root.busy; clicked => { root.save-product-edit(); } }
+                }
+            }
+        }
 
         if root.category-editor-open: Rectangle {
             x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
@@ -402,7 +501,7 @@ export component AppWindow inherits Window {
             background: #272727; border-color: #4b4b4b; border-width: 1px;
             VerticalLayout {
                 padding: 24px; spacing: 14px;
-                Text { text: "Nuevo producto"; color: #f5f5f5; font-size: 25px; font-weight: 600; }
+                Text { text: "Agregar producto manualmente"; color: #f5f5f5; font-size: 25px; font-weight: 600; }
                 Entry { text <=> root.product-name; placeholder: "Nombre del producto"; enabled: !root.busy; accepted => { if (!root.busy) { root.add-product(); } } }
                 Text { text: root.has-error ? root.status : "Se guardará sin categoría. Puedes clasificarlo después."; color: root.has-error ? #ffb4ab : #bdbdbd; wrap: word-wrap; font-size: 16px; }
                 HorizontalLayout {

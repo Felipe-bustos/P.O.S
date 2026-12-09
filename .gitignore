@@ -26,3 +26,6 @@ dist-ssr
 
 # Rust nativo (Felipe Bustos, 2026-10-31)
 /native/target/
+
+# Bitácora local de trabajo
+/.contexto-local/

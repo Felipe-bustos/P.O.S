@@ -10,6 +10,8 @@ slint = { version = "=1.18.1", default-features = false, features = ["std", "bac
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 thiserror = "2"
 directories = "6"
+roxmltree = "=0.21.2"
+pdf-writer = "=0.15.0"
 
 [build-dependencies]
 slint-build = "=1.18.1"

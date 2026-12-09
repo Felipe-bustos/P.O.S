@@ -2,8 +2,10 @@
 // Selector nativo con trabajo SQLite fuera del hilo gráfico y estado conservado.
 use crate::{
     database, health_service,
-    product_repository::{Category, Filter, Product, ProductPage},
-    product_service, AppWindow, CategoryRow, ProductRow,
+    product_repository::{
+        self, BarcodeMatch, Category, Filter, Product, ProductDetail, ProductEdit, ProductPage,
+    },
+    product_service, AppWindow, CategoryRow, DetailRow, ProductRow,
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::{cell::RefCell, collections::HashSet, path::PathBuf, rc::Rc, sync::mpsc, thread};
@@ -14,6 +16,7 @@ struct Browser {
     expanded: HashSet<i64>,
     filter: Filter,
     selected: Option<Product>,
+    details: Vec<ProductDetail>,
     editor_expanded: HashSet<i64>,
     editor_category: Option<i64>,
     search_pending: bool,
@@ -21,15 +24,19 @@ struct Browser {
 
 enum Command {
     Check,
+    LookupBarcode(String),
     Load(Filter),
     Add(String, Filter),
     Deactivate(i64, Filter),
     Select(i64),
+    Edit(i64),
+    SaveEdit(ProductEdit, Filter),
     UpdateCategory(i64, Option<i64>, Filter),
 }
 
 enum Response {
     Message(String),
+    Barcode(Result<Option<BarcodeMatch>, crate::error::AppError>),
     Loaded {
         filter: Filter,
         categories: Vec<Category>,
@@ -40,6 +47,7 @@ enum Response {
         updated: Option<Product>,
     },
     Selected(Product),
+    Editing(Product, Vec<ProductDetail>),
     // La escritura ya se confirmó: no sugerir reintentar y duplicar un producto.
     Written {
         message: String,
@@ -53,16 +61,36 @@ fn execute(path: &std::path::Path, command: Command) -> Result<Response, crate::
     if matches!(&command, Command::Check) {
         return health_service::check_local_storage(path).map(Response::Message);
     }
+    if let Command::LookupBarcode(code) = &command {
+        let result = (|| {
+            let connection = database::open_existing(path)?;
+            product_service::lookup_barcode(&connection, code)
+        })();
+        return Ok(Response::Barcode(result));
+    }
     let writing = matches!(
         &command,
-        Command::Add(..) | Command::Deactivate(..) | Command::UpdateCategory(..)
+        Command::Add(..)
+            | Command::Deactivate(..)
+            | Command::UpdateCategory(..)
+            | Command::SaveEdit(..)
     );
-    let connection = if writing {
+    let mut connection = if writing {
         database::open_writable(path)?
     } else {
         database::open_existing(path)?
     };
     let (mut filter, message, added, deactivated, updated) = match command {
+        Command::Edit(id) => {
+            let product = product_service::select(&connection, id)?;
+            let details = product_repository::details(&connection, id)?;
+            return Ok(Response::Editing(product, details));
+        }
+        Command::SaveEdit(edit, mut filter) => {
+            let updated = product_service::edit(&mut connection, edit)?;
+            filter.page = 0;
+            (filter, "Producto actualizado.", false, None, Some(updated))
+        }
         Command::UpdateCategory(id, category_id, mut filter) => {
             let updated = product_service::update_category(&connection, id, category_id)?;
             filter.page = 0;
@@ -98,7 +126,7 @@ fn execute(path: &std::path::Path, command: Command) -> Result<Response, crate::
             )
         }
         Command::Load(filter) => (filter, "", false, None, None),
-        Command::Check => unreachable!(),
+        Command::Check | Command::LookupBarcode(_) => unreachable!(),
     };
     let load = (|| {
         let categories = product_service::categories(&connection)?;
@@ -228,6 +256,8 @@ fn clear_selection(window: &AppWindow, state: &mut Browser, id: Option<i64>) {
         window.set_selected_category_path("".into());
         window.set_selected_category_id("".into());
         window.set_category_editor_open(false);
+        window.set_product_editor_open(false);
+        state.details.clear();
     }
 }
 
@@ -258,6 +288,21 @@ fn request(window: &AppWindow, sender: &mpsc::SyncSender<Command>, command: Comm
     if window.get_busy() {
         return;
     }
+    if matches!(
+        &command,
+        Command::LookupBarcode(_)
+            | Command::Add(..)
+            | Command::SaveEdit(..)
+            | Command::Deactivate(..)
+            | Command::UpdateCategory(..)
+    ) {
+        window.set_barcode_found(false);
+        window.set_barcode_result_name("".into());
+        window.set_barcode_result_description("".into());
+        if !matches!(&command, Command::LookupBarcode(_)) {
+            window.set_barcode_message("Escribe el código y pulsa Enter o Buscar.".into());
+        }
+    }
     if matches!(&command, Command::Load(_)) {
         window.set_products(ModelRc::default());
         window.set_product_count(0);
@@ -266,8 +311,12 @@ fn request(window: &AppWindow, sender: &mpsc::SyncSender<Command>, command: Comm
     window.set_busy(true);
     window.set_has_error(false);
     window.set_status("".into());
+    let lookup = matches!(&command, Command::LookupBarcode(_));
     if sender.try_send(command).is_err() {
         window.set_busy(false);
+        if lookup {
+            window.global::<crate::SalesUi>().set_lookup_busy(false);
+        }
         window.set_has_error(true);
         window.set_status("No se pudo iniciar la operación. Vuelve a abrir la aplicación.".into());
     }
@@ -275,6 +324,7 @@ fn request(window: &AppWindow, sender: &mpsc::SyncSender<Command>, command: Comm
 
 pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let window = AppWindow::new()?;
+    let sales_presenter = crate::sales::presenter::attach(&window);
     let weak = window.as_weak();
     window.global::<crate::DialogKeys>().on_dismiss(move || {
         if let Some(window) = weak.upgrade() {
@@ -287,6 +337,25 @@ pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     // Una consulta por pausa de escritura; si hay trabajo pendiente se conserva la ultima busqueda.
     let search_timer = Rc::new(slint::Timer::default());
     let (sender, receiver) = mpsc::sync_channel::<Command>(1);
+    let weak = window.as_weak();
+    let tx = sender.clone();
+    window.on_lookup_barcode(move || {
+        if let Some(window) = weak.upgrade() {
+            if window.get_busy() {
+                return;
+            }
+            let code = window.get_barcode_text().trim().to_owned();
+            window.set_barcode_text(code.clone().into());
+            window.set_barcode_found(false);
+            if code.is_empty() {
+                window.set_barcode_message("Introduce un código de barras para buscar.".into());
+                return;
+            }
+            window.set_barcode_message("Buscando código de barras...".into());
+            window.global::<crate::SalesUi>().set_lookup_busy(true);
+            request(&window, &tx, Command::LookupBarcode(code));
+        }
+    });
     // El trabajador solo recibe datos propios; Rc y los modelos Slint quedan en el hilo gráfico.
     let weak = window.as_weak();
     let (results_tx, results_rx) = mpsc::channel();
@@ -317,6 +386,34 @@ pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
             window.set_busy(false);
             let mut state = browser.borrow_mut();
             match result {
+                Ok(Response::Barcode(result)) => {
+                    sales_presenter.lookup_result(&window, &result);
+                    match result {
+                        Ok(Some(found)) => {
+                            window.set_barcode_result_name(found.product.name.clone().into());
+                            window.set_barcode_result_description(format!(
+                                "ID {} · {}\nPresentación: {}\nCódigo: {}",
+                                found.product.id,
+                                found.product.category_name.as_deref().unwrap_or("Sin categoría"),
+                                if found.detail.presentation.is_empty() { "Sin descripción" } else { &found.detail.presentation },
+                                found.detail.barcode,
+                            ).into());
+                            show_selection(&window, &mut state, found.product);
+                            window.set_barcode_found(true);
+                            window.set_has_error(false);
+                            window.set_barcode_message("Producto encontrado.".into());
+                        }
+                        Ok(None) => {
+                            window.set_has_error(false);
+                            window.set_barcode_message("No hay un producto y una presentación activos con ese código de barras.".into());
+                        }
+                        Err(error) => {
+                            window.set_has_error(true);
+                            window.set_status(error.user_message().into());
+                            window.set_barcode_message("No se pudo completar la búsqueda.".into());
+                        }
+                    }
+                }
                 Ok(Response::Message(message)) => {
                     window.set_has_error(false);
                     window.set_status(message.into());
@@ -325,6 +422,43 @@ pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                     show_selection(&window, &mut state, product);
                     window.set_has_error(false);
                     window.set_status("".into());
+                }
+                Ok(Response::Editing(product, details)) => {
+                    show_selection(&window, &mut state, product);
+                    window.set_edit_name(window.get_selected_name());
+                    window.set_edit_detail_id("".into());
+                    window.set_edit_barcode("".into());
+                    let rows: Vec<_> = details
+                        .iter()
+                        .map(|detail| DetailRow {
+                            id: detail.id.to_string().into(),
+                            label: format!(
+                                "{} · {} · ID {}",
+                                if detail.presentation.is_empty() {
+                                    "Sin presentación"
+                                } else {
+                                    &detail.presentation
+                                },
+                                if detail.barcode.is_empty() {
+                                    "Sin código"
+                                } else {
+                                    &detail.barcode
+                                },
+                                detail.id
+                            )
+                            .into(),
+                        })
+                        .collect();
+                    window.set_product_details(ModelRc::from(Rc::new(VecModel::from(rows))));
+                    if let Some(first) = details.first() {
+                        window.set_edit_detail_id(first.id.to_string().into());
+                        window.set_edit_barcode(first.barcode.clone().into());
+                    }
+                    state.details = details;
+                    window.set_has_error(false);
+                    window.set_status("".into());
+                    window.set_product_editor_open(true);
+                    window.invoke_focus_modal();
                 }
                 Ok(Response::Written {
                     message,
@@ -335,6 +469,7 @@ pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(product) = updated {
                         show_selection(&window, &mut state, product);
                         window.set_category_editor_open(false);
+                        window.set_product_editor_open(false);
                     }
                     if added {
                         window.set_product_name("".into());
@@ -356,6 +491,7 @@ pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(product) = updated {
                         show_selection(&window, &mut state, product);
                         window.set_category_editor_open(false);
+                        window.set_product_editor_open(false);
                     }
                     if added {
                         window.set_product_name("".into());
@@ -437,7 +573,10 @@ pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let browser = state.clone();
     window.on_search_products(move || {
         if let Some(w) = weak.upgrade() {
-            if w.get_category_editor_open() || w.get_new_product_open() {
+            if w.get_category_editor_open()
+                || w.get_new_product_open()
+                || w.get_product_editor_open()
+            {
                 return;
             }
             if w.get_busy() {
@@ -501,14 +640,16 @@ pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let browser = state.clone();
     window.on_add_product(move || {
         if let Some(w) = weak.upgrade() {
-            request(
-                &w,
-                &tx,
-                Command::Add(
-                    w.get_product_name().to_string(),
-                    browser.borrow().filter.clone(),
-                ),
-            );
+            if w.get_busy() {
+                return;
+            }
+            let name = w.get_product_name().trim().to_owned();
+            if name.is_empty() {
+                w.set_has_error(true);
+                w.set_status("Escribe el nombre del producto.".into());
+                return;
+            }
+            request(&w, &tx, Command::Add(name, browser.borrow().filter.clone()));
         }
     });
     let weak = window.as_weak();
@@ -528,6 +669,77 @@ pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     window.on_select_product(move |id| {
         if let (Some(w), Ok(id)) = (weak.upgrade(), id.parse()) {
             request(&w, &tx, Command::Select(id));
+        }
+    });
+    let weak = window.as_weak();
+    let tx = sender.clone();
+    let browser = state.clone();
+    let timer = search_timer.clone();
+    window.on_open_product_editor(move || {
+        if let Some(w) = weak.upgrade() {
+            if w.get_busy() {
+                return;
+            }
+            if let Some(product) = &browser.borrow().selected {
+                timer.stop();
+                request(&w, &tx, Command::Edit(product.id));
+            }
+        }
+    });
+    let weak = window.as_weak();
+    let browser = state.clone();
+    window.on_choose_product_detail(move |id| {
+        if let Some(w) = weak.upgrade() {
+            if w.get_busy() {
+                return;
+            }
+            if id.is_empty() {
+                w.set_edit_detail_id("".into());
+                w.set_edit_barcode("".into());
+            } else if let Some(detail) = browser
+                .borrow()
+                .details
+                .iter()
+                .find(|detail| id == detail.id.to_string())
+            {
+                w.set_edit_detail_id(id);
+                w.set_edit_barcode(detail.barcode.clone().into());
+            }
+        }
+    });
+    let weak = window.as_weak();
+    let tx = sender.clone();
+    let browser = state.clone();
+    window.on_save_product_edit(move || {
+        if let Some(w) = weak.upgrade() {
+            if w.get_busy() || !w.get_product_editor_open() {
+                return;
+            }
+            let state = browser.borrow();
+            let Some(product) = &state.selected else {
+                return;
+            };
+            let name = w.get_edit_name().trim().to_owned();
+            if name.is_empty() {
+                w.set_has_error(true);
+                w.set_status("Escribe el nombre del producto.".into());
+                return;
+            }
+            let detail_id = if w.get_edit_detail_id().is_empty() {
+                None
+            } else {
+                match w.get_edit_detail_id().parse::<i64>() {
+                    Ok(id) if state.details.iter().any(|detail| detail.id == id) => Some(id),
+                    _ => return,
+                }
+            };
+            let edit = ProductEdit {
+                id: product.id,
+                name,
+                detail_id,
+                barcode: w.get_edit_barcode().to_string(),
+            };
+            request(&w, &tx, Command::SaveEdit(edit, state.filter.clone()));
         }
     });
     let weak = window.as_weak();
