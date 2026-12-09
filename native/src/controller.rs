@@ -322,8 +322,9 @@ fn request(window: &AppWindow, sender: &mpsc::SyncSender<Command>, command: Comm
     }
 }
 
-pub fn run(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(path: PathBuf, environment: &str) -> Result<(), Box<dyn std::error::Error>> {
     let window = AppWindow::new()?;
+    window.set_app_environment(environment.into());
     let sales_presenter = crate::sales::presenter::attach(&window);
     let weak = window.as_weak();
     window.global::<crate::DialogKeys>().on_dismiss(move || {

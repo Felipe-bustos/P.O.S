@@ -13,6 +13,11 @@ contenido textual de los documentos aportados; sus originales no se modifican.
 No hay otras leyes especiales ni reglamentos adoptados en esta incorporación.
 No inventes versiones anteriores ni aprobaciones adicionales.
 
+El 2026-12-09, el responsable humano ratificó expresamente ambos documentos
+como directrices para trabajar en este proyecto. Se comprobó que las copias
+textuales coinciden con los documentos Word aportados, normalizando espacios.
+Esta ratificación mantiene sus versiones y no amplía permisos operativos.
+
 La jerarquía del proyecto es Constitución, leyes generales, leyes especiales,
 reglamentos e instrucciones operativas. No sustituye las restricciones superiores
 del entorno ni los permisos efectivos de las herramientas. Si aparece un conflicto

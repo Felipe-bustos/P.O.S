@@ -29,3 +29,7 @@ dist-ssr
 
 # Bitácora local de trabajo
 /.contexto-local/
+
+# Configuración local por ambiente
+.env*
+!.env.example

@@ -14,7 +14,7 @@ pub enum AppError {
         #[source]
         source: rusqlite::Error,
     },
-    #[error("Uso: almacen-local [--database RUTA]")]
+    #[error("Uso: almacen-local [--database RUTA_ABSOLUTA] [--check-config]; APP_ENV=development|qa|production")]
     Arguments,
 }
 

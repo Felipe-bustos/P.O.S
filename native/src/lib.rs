@@ -1,5 +1,6 @@
 // Autor: Felipe Bustos | Fecha: 2026-10-31
 // Separa presentación, servicios y persistencia para la transición desde Tauri.
+pub mod config;
 pub mod controller;
 pub mod database;
 pub mod error;
