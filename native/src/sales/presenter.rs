@@ -8,9 +8,10 @@ use super::{
 use crate::receipt_lab::{files as receipt_files, model::Receipt, pdf as receipt_pdf};
 use crate::{AppWindow, SaleCatalogRow, SaleRow, SalesUi};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc, time::SystemTime};
+use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc, sync::mpsc, time::SystemTime};
 
 struct Session {
+    pending_scans: VecDeque<String>,
     cart: Cart,
     selected: i32,
     recent: i32,
@@ -27,6 +28,7 @@ struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            pending_scans: VecDeque::new(),
             cart: Cart::default(),
             selected: 0,
             recent: 0,
@@ -264,6 +266,28 @@ pub struct SalesPresenter {
 }
 
 impl SalesPresenter {
+    // El controlador llama esto al liberar el trabajador, incluso tras operaciones de catálogo.
+    pub fn process_pending_scan(&self, window: &AppWindow) {
+        let ui = window.global::<SalesUi>();
+        if window.get_busy() || !ui.get_live_catalog() {
+            return;
+        }
+        let mut session = self.state.borrow_mut();
+        if session.completed {
+            return;
+        }
+        let Some(code) = session.pending_scans.pop_front() else {
+            return;
+        };
+        ui.set_lookup_name("".into());
+        ui.set_lookup_description("".into());
+        session.error = false;
+        session.message = "Buscando código en el catálogo real...".into();
+        render(window, &session);
+        window.set_barcode_text(code.into());
+        window.invoke_lookup_barcode();
+    }
+
     pub fn lookup_result(
         &self,
         window: &AppWindow,
@@ -297,7 +321,6 @@ impl SalesPresenter {
                         session.selected = id;
                         session.recent = id;
                         session.result(Ok(()), "Producto agregado con el precio del catálogo. Puedes seguir escaneando.");
-                        ui.set_query("".into());
                     }
                     Err(error) => session.result(Err(error), ""),
                 }
@@ -312,7 +335,7 @@ impl SalesPresenter {
             Err(error) => session.result(Err(error.user_message()), ""),
         }
         render(window, &session);
-        focus_search(window);
+        // No borrar ni seleccionar el campo: puede contener parte del siguiente escaneo.
     }
 }
 
@@ -358,11 +381,13 @@ pub fn attach(window: &AppWindow) -> SalesPresenter {
             if query.is_empty() {
                 s.result(Err("Escribe un código, nombre o presentación.".into()), "");
             } else if ui.get_live_catalog() {
+                // Capturar y limpiar antes de consultar, también si el resultado será un error.
+                ui.set_query("".into());
+                focus_search(&w);
                 if w.get_busy() {
-                    s.result(
-                        Err("Espera a que termine la operación actual y vuelve a buscar.".into()),
-                        "",
-                    );
+                    s.pending_scans.push_back(query);
+                    s.error = false;
+                    s.message = "Código recibido. Se buscará al terminar la operación actual.".into();
                 } else {
                     ui.set_lookup_name("".into());
                     ui.set_lookup_description("".into());
@@ -381,6 +406,8 @@ pub fn attach(window: &AppWindow) -> SalesPresenter {
                     }
                 }
             } else if let Some(product) = catalog::exact_barcode(&query) {
+                ui.set_query("".into());
+                focus_search(&w);
                 s.add(&w, product.id);
             } else {
                 let matches = catalog::search(&query, "");

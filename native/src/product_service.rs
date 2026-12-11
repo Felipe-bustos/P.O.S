@@ -29,6 +29,27 @@ pub fn deactivate(connection: &Connection, id: i64) -> Result<(), AppError> {
     product_repository::deactivate(connection, id)
 }
 
+pub fn add_with_barcode(
+    connection: &mut Connection,
+    name: &str,
+    barcode: &str,
+) -> Result<(), AppError> {
+    let name = name.trim();
+    let barcode = barcode.trim();
+    if name.is_empty() {
+        return Err(AppError::Validation(
+            "Escribe el nombre del producto.".into(),
+        ));
+    }
+    if barcode.chars().any(char::is_control) {
+        return Err(AppError::Validation(
+            "El código de barras no puede contener saltos de línea ni caracteres de control."
+                .into(),
+        ));
+    }
+    product_repository::insert_with_barcode(connection, name, barcode)
+}
+
 // Autor: Felipe Bustos | Fecha: 2026-11-01
 // Casos de uso del selector; no dependen de la presentación Slint.
 pub fn browse(

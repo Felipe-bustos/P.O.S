@@ -26,7 +26,7 @@ enum Command {
     Check,
     LookupBarcode(String),
     Load(Filter),
-    Add(String, Filter),
+    Add(String, String, Filter),
     Deactivate(i64, Filter),
     Select(i64),
     Edit(i64),
@@ -105,8 +105,8 @@ fn execute(path: &std::path::Path, command: Command) -> Result<Response, crate::
         Command::Select(id) => {
             return product_service::select(&connection, id).map(Response::Selected)
         }
-        Command::Add(name, filter) => {
-            product_service::add(&connection, &name)?;
+        Command::Add(name, barcode, filter) => {
+            product_service::add_with_barcode(&mut connection, &name, &barcode)?;
             (
                 filter,
                 "Producto guardado sin categoría. Usa Todos los productos para encontrarlo.",
@@ -474,6 +474,7 @@ pub fn run(path: PathBuf, environment: &str) -> Result<(), Box<dyn std::error::E
                     }
                     if added {
                         window.set_product_name("".into());
+                        window.set_product_barcode("".into());
                         window.set_new_product_open(false);
                     }
                     clear_selection(&window, &mut state, deactivated);
@@ -496,6 +497,7 @@ pub fn run(path: PathBuf, environment: &str) -> Result<(), Box<dyn std::error::E
                     }
                     if added {
                         window.set_product_name("".into());
+                        window.set_product_barcode("".into());
                         window.set_new_product_open(false);
                     }
                     clear_selection(&window, &mut state, deactivated);
@@ -538,6 +540,7 @@ pub fn run(path: PathBuf, environment: &str) -> Result<(), Box<dyn std::error::E
                     Command::Load(state.filter.clone()),
                 );
             }
+            sales_presenter.process_pending_scan(&window);
         }
     });
     let weak = window.as_weak();
@@ -650,7 +653,17 @@ pub fn run(path: PathBuf, environment: &str) -> Result<(), Box<dyn std::error::E
                 w.set_status("Escribe el nombre del producto.".into());
                 return;
             }
-            request(&w, &tx, Command::Add(name, browser.borrow().filter.clone()));
+            let barcode = w.get_product_barcode().trim().to_owned();
+            if barcode.chars().any(char::is_control) {
+                w.set_has_error(true);
+                w.set_status("El código de barras no puede contener caracteres de control.".into());
+                return;
+            }
+            request(
+                &w,
+                &tx,
+                Command::Add(name, barcode, browser.borrow().filter.clone()),
+            );
         }
     });
     let weak = window.as_weak();

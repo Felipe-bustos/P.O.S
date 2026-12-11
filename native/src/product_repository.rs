@@ -84,7 +84,17 @@ pub fn update_details(
 ) -> Result<Product, AppError> {
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    find_active(&transaction, edit.id)?;
+    let updated = update_details_in_transaction(&transaction, edit)?;
+    transaction.commit()?;
+    Ok(updated)
+}
+
+// Reutiliza las operaciones existentes en la transacción de edición o de alta.
+fn update_details_in_transaction(
+    transaction: &Connection,
+    edit: &ProductEdit,
+) -> Result<Product, AppError> {
+    find_active(transaction, edit.id)?;
     if let Some(detail_id) = edit.detail_id {
         let available: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM ProductoDetalle WHERE ID = ?1 AND Producto_ID = ?2 AND Activo = 1)",
@@ -127,9 +137,30 @@ pub fn update_details(
         )?;
     }
     // Leer antes de confirmar evita informar un fallo de guardado después del commit.
-    let updated = find_active(&transaction, edit.id)?;
+    find_active(transaction, edit.id)
+}
+
+pub fn insert_with_barcode(
+    connection: &mut Connection,
+    name: &str,
+    barcode: &str,
+) -> Result<(), AppError> {
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    insert(&transaction, name)?;
+    if !barcode.is_empty() {
+        update_details_in_transaction(
+            &transaction,
+            &ProductEdit {
+                id: transaction.last_insert_rowid(),
+                name: name.to_owned(),
+                detail_id: None,
+                barcode: barcode.to_owned(),
+            },
+        )?;
+    }
     transaction.commit()?;
-    Ok(updated)
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq)]
