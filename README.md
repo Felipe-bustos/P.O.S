@@ -60,6 +60,58 @@ Para compilar una versión optimizada:
 cargo build --release --manifest-path native/Cargo.toml
 ~~~
 
+## Instalador de QA para Debian 13 AMD64
+
+El workflow `.github/workflows/debian-qa.yml` empaqueta la aplicación activa de
+`native/` (Rust + Slint + SQLite), no la aplicación heredada de `src-tauri/` y
+React. No utiliza Node, WebKitGTK ni herramientas de Tauri. Slint está fijado en
+1.18.1 y rusqlite usa SQLite integrado (`bundled`); las versiones resueltas se
+leen de `native/Cargo.lock` y se muestran en el registro de compilación.
+
+En GitHub, abre **Actions → Instalador Debian 13 AMD64 (QA) → Run workflow**.
+El archivo del workflow debe estar disponible en la rama predeterminada para
+habilitar su ejecución manual. No hay disparadores por push, despliegues ni
+publicaciones de releases. Al terminar, descarga el artefacto
+`almacen-local-debian13-amd64-qa`, que contiene únicamente un `.deb`.
+
+Se compila dentro de `debian:13-slim` en un runner AMD64, con Rust estable,
+`cargo build --release --locked` y caché vinculada a Rust y al manifiesto/lockfile.
+El workflow registra la versión concreta de Rust; no fija una versión del
+compilador porque el proyecto no declara una. Las bibliotecas enlazadas se
+detectan con `dpkg-shlibdeps`; se añaden las dependencias que Winit carga
+dinámicamente para X11 y Wayland, según su
+[documentación](https://docs.slint.dev/latest/docs/slint/guide/backends-and-renderers/backend_winit/).
+La imagen Debian y Rust estable pueden actualizarse entre ejecuciones.
+
+El paquete contiene solo el ejecutable optimizado, un acceso de escritorio para
+QA y `/etc/almacen-local/.env.qa`, sin credenciales ni datos. Este último se marca
+como archivo de configuración para conservar modificaciones locales durante
+actualizaciones. No se incluyen código fuente, compiladores, cachés ni bases de
+datos. No hay scripts de instalación que abran SQLite ni migren datos.
+
+En la VM Debian 13 AMD64 con sesión gráfica, instala el archivo descargado:
+
+~~~bash
+sudo apt install ./almacen-local_<version>_amd64.deb
+~~~
+
+Antes de abrirlo, proporciona por separado una base de QA existente y compatible
+llamada `almacen-local_qa.db`. Edita `/etc/almacen-local/.env.qa` para que
+`DATABASE_PATH` sea su ruta absoluta real. El usuario de la aplicación debe tener
+acceso de lectura/escritura al archivo y a su directorio; el instalador no
+incluye ni crea esa base. No uses una base de producción para estas pruebas.
+
+Puedes validar solo la configuración, sin abrir SQLite ni la ventana, con:
+
+~~~bash
+APP_ENV=qa APP_CONFIG_DIR=/etc/almacen-local almacen-local --check-config
+~~~
+
+Para iniciar, usa el acceso **Almacén Local (QA)** o el mismo comando sin
+`--check-config`. La compilación del workflow y las pruebas funcionales en la
+VM quedan pendientes de ejecución humana; la preparación del workflow no
+certifica compatibilidad funcional ni modifica el estado de QA existente.
+
 ## Funciones disponibles
 
 - Explorar categorías activas hasta tres niveles y filtrar sus descendientes.
