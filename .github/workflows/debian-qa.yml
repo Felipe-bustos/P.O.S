@@ -1,0 +1,168 @@
+name: Instalador Debian 13 AMD64 (QA)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    container: debian:13-slim
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_HOME: /opt/cargo
+      RUSTUP_HOME: /opt/rustup
+      CARGO_INCREMENTAL: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/native/target
+
+    steps:
+      - name: Instalar herramientas y dependencias del POS nativo
+        run: |
+          set -euo pipefail
+          test "$(dpkg --print-architecture)" = amd64
+          . /etc/os-release
+          test "$VERSION_ID" = 13
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config python3 \
+            dpkg-dev file libfontconfig1-dev libfreetype6-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcursor-dev \
+            libxi-dev libxrandr-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev fonts-dejavu-core
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Instalar Rust y registrar versiones reales
+        id: versions
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh
+          sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain stable
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          export PATH="$CARGO_HOME/bin:$PATH"
+          rustc --version --verbose
+          cargo --version
+          echo "rust=$(rustc --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          manifest = tomllib.loads(Path('native/Cargo.toml').read_text())
+          lock = tomllib.loads(Path('native/Cargo.lock').read_text())
+          package = manifest['package']
+          assert package['name'] == 'almacen-local'
+          assert 'slint' in manifest['dependencies']
+          print('Aplicación activa:', package['name'], package['version'])
+          print('Rust mínimo declarado:', package.get('rust-version', 'no declarado'))
+          for dependency in lock['package']:
+              if dependency['name'] in {'slint', 'slint-build', 'rusqlite', 'winit'}:
+                  print(dependency['name'], dependency['version'])
+          print('Características Slint:', manifest['dependencies']['slint']['features'])
+          print('Características SQLite:', manifest['dependencies']['rusqlite']['features'])
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f"version={package['version']}\n")
+          PY
+
+      - name: Caché Rust para Debian 13 AMD64
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/cargo/registry
+            /opt/cargo/git
+            native/target
+          key: debian13-amd64-rust-${{ steps.versions.outputs.rust }}-${{ hashFiles('native/Cargo.lock', 'native/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            debian13-amd64-rust-${{ steps.versions.outputs.rust }}-${{ hashFiles('native/Cargo.lock', 'native/Cargo.toml') }}-
+
+      - name: Compilar únicamente el ejecutable activo
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --manifest-path native/Cargo.toml --bin almacen-local
+
+      - name: Crear y revisar el paquete deb
+        env:
+          APP_VERSION: ${{ steps.versions.outputs.version }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/deb-root"
+          analysis="$RUNNER_TEMP/deb-analysis"
+          version="${APP_VERSION}-qa.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          install -d "$stage/DEBIAN" "$stage/usr/bin" \
+            "$stage/usr/share/applications" "$stage/etc/almacen-local" \
+            "$analysis/debian" "$GITHUB_WORKSPACE/artifacts"
+          install -m 0755 native/target/release/almacen-local "$stage/usr/bin/almacen-local"
+          file "$stage/usr/bin/almacen-local" | grep -E 'ELF 64-bit.*x86-64'
+
+          cat > "$stage/usr/share/applications/almacen-local.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Almacén Local (QA)
+          Exec=env APP_ENV=qa APP_CONFIG_DIR=/etc/almacen-local /usr/bin/almacen-local
+          Terminal=false
+          Categories=Office;
+          EOF
+          cat > "$stage/etc/almacen-local/.env.qa" <<'EOF'
+          # Configurar una base de QA existente; el instalador no incluye datos.
+          APP_ENV=qa
+          DATABASE_PATH=/var/lib/almacen-local/almacen-local_qa.db
+          EOF
+          printf '/etc/almacen-local/.env.qa\n' > "$stage/DEBIAN/conffiles"
+
+          # dpkg-shlibdeps obtiene requisitos ABI del ELF compilado en Debian 13.
+          cat > "$analysis/debian/control" <<EOF
+          Source: almacen-local
+          Section: misc
+          Priority: optional
+          Maintainer: ${GITHUB_ACTOR} <${GITHUB_ACTOR}@users.noreply.github.com>
+
+          Package: almacen-local
+          Architecture: amd64
+          Description: POS nativo para QA
+          EOF
+          linked_dependencies=$(cd "$analysis" && dpkg-shlibdeps -O -e"$stage/usr/bin/almacen-local")
+          linked_dependencies="${linked_dependencies#shlibs:Depends=}"
+          test -n "$linked_dependencies"
+          # Winit carga estas bibliotecas dinámicamente: no aparecen todas en el ELF.
+          runtime_dependencies="libfontconfig1, libfreetype6, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, fonts-dejavu-core"
+          cat > "$stage/DEBIAN/control" <<EOF
+          Package: almacen-local
+          Version: $version
+          Section: misc
+          Priority: optional
+          Architecture: amd64
+          Maintainer: ${GITHUB_ACTOR} <${GITHUB_ACTOR}@users.noreply.github.com>
+          Depends: $linked_dependencies, $runtime_dependencies
+          Description: Almacén Local - POS nativo para QA en Debian 13
+           Aplicación Rust y Slint con SQLite integrado. Requiere una base
+           de QA y configuración externas; no incluye datos de desarrollo.
+          EOF
+
+          # Lista cerrada: nunca copiar el repositorio ni directorios de desarrollo.
+          diff -u <(printf '%s\n' \
+            'etc/almacen-local/.env.qa' \
+            'usr/bin/almacen-local' \
+            'usr/share/applications/almacen-local.desktop') \
+            <(cd "$stage" && find etc usr -type f | LC_ALL=C sort)
+          chmod 0644 "$stage/DEBIAN/control" "$stage/DEBIAN/conffiles" \
+            "$stage/etc/almacen-local/.env.qa" \
+            "$stage/usr/share/applications/almacen-local.desktop"
+          output="$GITHUB_WORKSPACE/artifacts/almacen-local_${version}_amd64.deb"
+          dpkg-deb --root-owner-group --build "$stage" "$output"
+          dpkg-deb --info "$output"
+          dpkg-deb --contents "$output"
+
+      - name: Publicar únicamente el instalador deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: almacen-local-debian13-amd64-qa
+          path: artifacts/*.deb
+          if-no-files-found: error
+          retention-days: 14
