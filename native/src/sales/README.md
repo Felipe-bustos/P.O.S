@@ -1,5 +1,59 @@
 # Ventas: escaneo real y compra en memoria
 
+## Integración de apertura, arqueo y cierre de caja solicitada el 2026-12-10
+
+Estado: análisis del código completado; integración funcional pendiente de los
+contratos persistentes. En este encargo no se ejecutaron consultas, pruebas,
+compilaciones ni el aplicativo. No se modificaron código funcional ni esquema.
+
+El encargo menciona React/Tauri y ventas e inventario persistentes. El código
+activo sigue siendo Rust/Slint. `controller.rs` contiene comandos de catálogo y
+diagnóstico; no hay comandos de caja o registro de ventas. En
+`sales/presenter.rs`, `Session` representa la compra en memoria, no una
+`CajaSesion`: confirmar el pago marca `completed`, guarda la hora y solicita
+el PDF; no persiste venta, pagos ni inventario. No hay autenticación ni
+repositorios de usuarios, cajas, sesiones, movimientos, arqueos o devoluciones.
+No se deduce de ello que esas tablas falten en la base: no fue inspeccionada.
+
+La lista de campos aportada no especifica tipos, nulabilidad, claves, valores
+de estado, representación monetaria ni restricciones de unicidad. Se requieren
+las definiciones existentes de Caja, CajaSesion, CajaMovimiento, CajaArqueo,
+Venta, VentaDetalle, VentaPago y usuarios; también el contrato de inventario
+que deba participar en la confirmación. Hace falta identificar qué estados
+constituyen ventas válidas o anuladas, cómo se representan métodos de pago,
+vuelto y devoluciones, y de dónde procede el usuario responsable. No se
+asignarán IDs, estados ni conversiones monetarias arbitrarias.
+
+La persistencia de ventas es una dependencia del cierre: agregar únicamente
+una pantalla o una sesión en memoria no permite recuperar la caja al reiniciar,
+recalcular desde pagos persistidos ni garantizar exclusión entre venta y cierre.
+La apertura concurrente exige comprobar la garantía disponible en el esquema
+y serializar la comprobación y escritura; si falta una garantía necesaria,
+se documentará sin crear índices, tablas ni migraciones.
+
+Una vez resueltos los contratos, la integración debe reutilizar la navegación
+y controles Slint, el trabajador de `controller.rs`, las conexiones existentes
+y la separación servicio/repositorio. Los cálculos serán Rust con importes
+enteros según el contrato confirmado. `Payment.cash` representa efectivo
+aplicado; `received` incluye el vuelto. Nunca se sumarán ambos ni se restará
+el vuelto dos veces. No se crearán comandos Tauri en el código heredado.
+
+Casos manuales pendientes para la implementación funcional:
+
+- Apertura por caja/usuario reales, rechazo de segunda apertura y recuperación
+  tras reiniciar; independencia entre dos cajas físicas.
+- Venta sin sesión o con sesión cerrada rechazada; venta válida asociada a la
+  sesión y confirmada junto con sus pagos e inventario, según contrato.
+- Efectivo, tarjeta, transferencia y pagos mixtos; vuelto, anulaciones y
+  devoluciones sin duplicar ingresos de ventas como movimientos.
+- Ingresos/retiros positivos con motivo y usuario; rechazo sobre sesión cerrada.
+- Arqueo cuadrado, faltante y sobrante; observación obligatoria con diferencias.
+- Cierre duplicado, venta o movimiento concurrentes con cierre y bloqueo SQLite;
+  fallo intermedio con reversión completa y conservación del historial.
+
+Estos casos no han sido ejecutados. La implementación permanece pendiente;
+este análisis no autoriza consultas directas ni operaciones de datos.
+
 ## Diagnóstico y decisión de arquitectura
 
 La aplicación activa está en `native/`: Rust, Slint 1.18.1, Winit y renderizado
@@ -53,6 +107,22 @@ para respetar la nueva paleta sin cambiar Productos. Solo se añaden el acceso
 Ventas al menú, la vista de ventas y el enlace inicial desde `controller.rs`.
 
 ## Uso
+
+Escaneos consecutivos (cambio de código del 2026-12-10): al recibir Enter del
+lector en Ventas, el código real se captura y el campo se limpia inmediatamente,
+manteniendo el foco y la entrada habilitada durante la búsqueda. Los códigos
+completos que llegan con el trabajador ocupado se conservan en una cola y se
+consultan en orden cuando queda libre, incluidos códigos repetidos. La respuesta
+anterior no borra ni selecciona el texto que ya se está escribiendo para el
+siguiente escaneo. Esto también deja el campo preparado tras un código
+inexistente o un producto sin precio válido. Se reutiliza la búsqueda existente;
+no se añaden sentencias SQL. El lector debe enviar Enter al finalizar cada código.
+
+Validación de este cambio: revisión estática del flujo y del diff; sin compilar,
+ejecutar pruebas ni iniciar la aplicación. Pendiente comprobar manualmente dos
+códigos distintos seguidos, un mismo código repetido (acumula cantidad), varios
+escaneos rápidos mientras hay búsqueda activa, código inexistente seguido de
+uno válido y un nuevo código parcialmente escrito al llegar el resultado previo.
 
 Ejecutar desde la raíz y abrir **Ventas**, que es la vista inicial:
 

@@ -196,6 +196,7 @@ export component AppWindow inherits Window {
     in property <int> page-number: 1;
     in property <bool> has-next;
     in-out property <string> product-name;
+    in-out property <string> product-barcode;
     in-out property <string> search-text;
     in-out property <string> barcode-text;
     in-out property <string> barcode-message: "Escribe el código y pulsa Enter o Buscar.";
@@ -290,6 +291,8 @@ export component AppWindow inherits Window {
                 spacing: 14px; alignment: start;
                 Text { text: "Nombre del producto"; color: #f2f2f2; font-weight: 600; }
                 Entry { text <=> root.product-name; placeholder: "Escribe el nombre"; enabled: root.can-act; accepted => { if (root.can-act) { root.add-product(); } } }
+                Text { text: "Código de barras (opcional)"; color: #f2f2f2; font-weight: 600; }
+                Entry { text <=> root.product-barcode; placeholder: "Escanea o escribe el código completo"; enabled: root.can-act; accepted => { if (root.can-act) { root.add-product(); } } }
                 Text { text: "Se guardará sin categoría. Puedes clasificarlo desde Editar productos."; color: #bdbdbd; wrap: word-wrap; }
                 Action { text: "Guardar producto"; primary: true; enabled: root.can-act; clicked => { root.add-product(); } }
             }
@@ -498,12 +501,14 @@ export component AppWindow inherits Window {
 
         if root.new-product-open: Rectangle {
             x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-            width: min(620px, parent.width - 64px); height: 300px; border-radius: 22px;
+            width: min(620px, parent.width - 64px); height: 390px; border-radius: 22px;
             background: #272727; border-color: #4b4b4b; border-width: 1px;
             VerticalLayout {
                 padding: 24px; spacing: 14px;
                 Text { text: "Agregar producto manualmente"; color: #f5f5f5; font-size: 25px; font-weight: 600; }
                 Entry { text <=> root.product-name; placeholder: "Nombre del producto"; enabled: !root.busy; accepted => { if (!root.busy) { root.add-product(); } } }
+                Text { text: "Código de barras (opcional)"; color: #f5f5f5; font-size: 16px; }
+                Entry { text <=> root.product-barcode; placeholder: "Escanea o escribe el código completo"; enabled: !root.busy; accepted => { if (!root.busy) { root.add-product(); } } }
                 Text { text: root.has-error ? root.status : "Se guardará sin categoría. Puedes clasificarlo después."; color: root.has-error ? #ffb4ab : #bdbdbd; wrap: word-wrap; font-size: 16px; }
                 HorizontalLayout {
                     spacing: 10px; alignment: end;

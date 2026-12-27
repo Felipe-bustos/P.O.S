@@ -50,9 +50,9 @@ export component SalesView inherits Rectangle {
                 search := SaleField {
                     init => { self.focus(); }
                     text <=> SalesUi.query; placeholder: SalesUi.live-catalog ? "F2 · Escanea o escribe el código de barras" : "F2 · Código demo, nombre o presentación";
-                    enabled: root.can-edit;
+                    enabled: !SalesUi.modal-open && !SalesUi.completed;
                     edited => { SalesUi.search-edited(); }
-                    accepted => { if (root.can-edit) { SalesUi.search(); } }
+                    accepted => { if (!SalesUi.modal-open && !SalesUi.completed) { SalesUi.search(); } }
                 }
                 SaleButton { text: SalesUi.lookup-busy ? "Buscando..." : "Buscar / Enter"; horizontal-stretch: 0; primary: true; enabled: root.can-edit; clicked => { SalesUi.search(); } }
                 if !SalesUi.live-catalog: SaleButton { text: SalesUi.frequent-open ? "Ocultar rápidos" : "Productos rápidos"; horizontal-stretch: 0; enabled: root.can-edit; clicked => { SalesUi.frequent-open = !SalesUi.frequent-open; } }
